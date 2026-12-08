@@ -19,6 +19,14 @@ Valet plans outfits from the clothes you already own. It reads the weather forec
 - CSV spreadsheet with forgiving column matching.
 - Inside Claude: search Gmail for order emails from 25+ clothing stores, and let Claude tag photos.
 
+### Store photos
+
+Order emails carry each store's own product photo beside every item. Valet attaches that photo to the piece it sits next to (the store's image, never a generated one) and asks the store's image server for a larger copy where it can.
+
+- Stand-alone app: the photo shows straight from the store.
+- Inside Claude: the page can't load images from other websites, so Valet saves the photo link and marks the piece with a small camera badge. Ask Claude to "sync my Valet store photos": it downloads them with `tools/fetch_store_photos.py` and copies them into the artifact's own storage. Each store's image host has to be allowed once on the session's environment.
+- Pieces with no photo in any email can get one found on the store's website; those wait for a yes/no before they replace the drawing.
+
 Stitch Fix, Nordstrom and Gap Inc. do not offer an API for customers' purchase history, so there is no direct login connection; order emails and order pages are the route in.
 
 ## Two ways to run it

@@ -2694,7 +2694,8 @@ function openPasteOrder(storePreset = '') {
 }
 function normalizeAIItems(arr, store, date) {
   if (!Array.isArray(arr)) return [];
-  return arr.filter((x) => x && x.name).map((x) => {
+  // fees, charges and non-apparel never become pieces, whoever read the order
+  return arr.filter((x) => x && x.name && !MONEY_WORDS.test(x.name) && !NON_APPAREL.test(x.name) && !/\b(bag|box|gift|packaging|bottle) (fee|charge|deposit)\b/i.test(x.name)).map((x) => {
     const g = inferCategory(x.name); const cat = CATS[x.cat] ? x.cat : g.cat; const sub = CATS[cat].subs.includes(x.sub) ? x.sub : (CATS[cat].subs.includes(g.sub) ? g.sub : CATS[cat].subs[0]);
     const cols = (Array.isArray(x.colors) ? x.colors : []).filter((c) => COLORS[c]); const [w, f] = subDefaults(sub);
     return { name: String(x.name).slice(0, 80), brand: x.brand || '', store: x.store || store || '', price: typeof x.price === 'number' ? x.price : parseMoney(x.price), purchased: /^\d{4}-\d{2}-\d{2}$/.test(x.purchased || '') ? x.purchased : date || today(),
