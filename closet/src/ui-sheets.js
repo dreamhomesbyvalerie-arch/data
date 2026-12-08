@@ -215,10 +215,19 @@ function openRetailers() {
 async function openGmail(q, name) {
   const el = openSheet({ title: name ? `${name} orders in Gmail` : 'Orders in Gmail', wide: true, body: `<div class="row"><span class="spinner"></span>Searching your Gmail for order emails${name ? ' from ' + esc(name) : ' from Stitch Fix, Nordstrom, Gap, Old Navy and other clothing stores'}…</div>` });
   let threads;
-  try { threads = await Mail.find(q); } catch (e) { setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return; }
+  try { threads = await Mail.find(q); } catch (e) {
+    if (e?.code === 'wrong_account') {
+      setSheet(el, { body: `<div class="note warn">${icon('info')}<span>Claude is using <strong>${esc(e.connected)}</strong> for Gmail on this page. Valet only reads <strong>${esc(e.wanted)}</strong>, so it stopped before reading any email.</span></div>
+        <p class="small muted">Both accounts are connected to Claude. Open this page’s permissions, switch Gmail to ${esc(e.wanted)}, then search again. To read a different account instead, change the address in Profile → Stores & imports.</p>`,
+        foot: `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` });
+      return;
+    }
+    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return;
+  }
+  const acct = S.profile.gmailAccount ? `<div class="note">${icon('mail')}<span>Reading only <strong>${esc(S.profile.gmailAccount)}</strong>.</span></div>` : '';
   const done = new Set(S.profile.importedThreads || []);
-  if (!threads.length) { setSheet(el, { body: `<div class="empty"><h3>No order emails found</h3><p>Nothing matched in the Gmail account connected to Claude. If you shop with a different email address, connect that Gmail account in claude.ai Settings → Connectors, or paste orders instead.</p><button class="btn" data-act="paste-order">${icon('file')}Paste an order</button></div>` }); return; }
-  setSheet(el, { body: `<p class="small muted">${plural(threads.length, 'email')} found. Pick the orders to read${done.size ? '; ones already imported are unticked' : ''}.</p>
+  if (!threads.length) { setSheet(el, { body: `${acct}<div class="empty"><h3>No order emails found</h3><p>Nothing matched in ${S.profile.gmailAccount ? esc(S.profile.gmailAccount) : 'the Gmail account connected to Claude'}. If you shop with a different email address, connect that Gmail account in claude.ai Settings → Connectors, or paste orders instead.</p><button class="btn" data-act="paste-order">${icon('file')}Paste an order</button></div>` }); return; }
+  setSheet(el, { body: `${acct}<p class="small muted">${plural(threads.length, 'email')} found. Pick the orders to read${done.size ? '; ones already imported are unticked' : ''}.</p>
     <div class="list">${threads.map((t) => `<label class="li" style="cursor:pointer"><input type="checkbox" class="check" data-t="${esc(t.id)}" ${done.has(t.id) ? '' : 'checked'}><div class="grow" style="min-width:0"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.subject)}</strong><span class="small muted">${esc(t.from)} · ${t.date ? fmtShort(t.date) + ' ' + t.date.slice(0, 4) : ''}</span></div>${done.has(t.id) ? '<span class="badge">Imported</span>' : ''}</label>`).join('')}</div>`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="gm-go">Read selected</button>` });
   el.querySelector('[data-close2]').onclick = el.close;

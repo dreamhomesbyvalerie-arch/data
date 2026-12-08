@@ -12,7 +12,7 @@ const DEFAULT_PROFILE = () => ({
   workDays: [1, 2, 3, 4, 5], wfhDays: [], workKind: 'work',
   kindLevels: {}, formulas: [], formulaWeights: {}, styleWords: [], favColors: [], avoidColors: [],
   runsCold: false, runsHot: false, heels: true, repeatDays: 10, accessories: 2, favoriteLooks: '', notes: '',
-  interviewDone: false, autoPlan: true, created: today(),
+  interviewDone: false, autoPlan: true, gmailAccount: '', created: today(),
 });
 
 const Store = {

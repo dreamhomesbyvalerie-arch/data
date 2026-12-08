@@ -156,7 +156,7 @@ function mcpErrorCopy(e, server) {
   switch (e?.code) {
     case 'needs_reauth': return `Reconnect ${server} in claude.ai Settings → Connectors, then try again.`;
     case 'server_not_connected': return `Add the ${server} connector in claude.ai Settings → Connectors to use this.`;
-    case 'selection_required': return `Choose which ${server} account to use when Claude asks, then try again.`;
+    case 'selection_required': return server === 'Gmail' && S.profile.gmailAccount ? `Claude needs to know which Gmail account Valet should use. Choose ${S.profile.gmailAccount} when it asks, then try again.` : `Choose which ${server} account to use when Claude asks, then try again.`;
     case 'not_in_manifest': case 'approval_required': return `${server} access is off for Valet. Allow it from this page’s permissions to use it.`;
     case 'blocked_by_policy': return `Your organization doesn’t allow ${server} here.`;
     case 'server_unavailable': case 'rate_limited': return `${server} isn’t answering right now. Try again in a minute.`;
@@ -166,11 +166,36 @@ function mcpErrorCopy(e, server) {
 }
 
 /* ---------- Gmail order emails (inside Claude) ---------- */
+/* Gmail addresses compare the way Gmail delivers them: case, dots and +tags don't matter */
+function normEmail(e) {
+  const m = String(e || '').toLowerCase().match(/[^\s<>"',;]+@[^\s<>"',;]+/); if (!m) return '';
+  let [l, d] = m[0].split('@'); l = l.split('+')[0];
+  if (d === 'gmail.com' || d === 'googlemail.com') { l = l.replace(/\./g, ''); d = 'gmail.com'; }
+  return `${l}@${d}`;
+}
 const Mail = {
+  /* Which account is Claude's Gmail connection for this page? Reads addresses only: the sender of one sent
+     message (or the account in a message link). Returns 'match', {other: address}, or 'unknown'. */
+  async identity(mcp, want) {
+    const look = async (query) => (await mcp.callTool('Gmail', 'search_threads', { query, pageSize: 3, view: 'THREAD_VIEW_METADATA_ONLY' }, { cache: false })).payload?.threads || [];
+    const linkAcct = (t) => { const u = t?.viewUrl || t?.messages?.[0]?.viewUrl || ''; const m = u.match(/authuser=([^&#]+)/); return m ? normEmail(decodeURIComponent(m[1])) : ''; };
+    const verdict = (a) => (a === want ? 'match' : { other: a });
+    for (const t of await look('in:sent')) { const a = linkAcct(t) || normEmail(t.messages?.[0]?.sender); if (a) return verdict(a); }
+    const inbox = await look('in:inbox');
+    for (const t of inbox) { const a = linkAcct(t); if (a) return verdict(a); }
+    const rcpts = inbox.flatMap((t) => (t.messages || []).flatMap((m) => [...(m.toRecipients || []), ...(m.ccRecipients || [])])).map(normEmail);
+    return rcpts.includes(want) ? 'match' : 'unknown';
+  },
   async find(retailerQ) {
     const mcp = await window.claude?.use?.('mcp').catch(() => null); if (!mcp) throw { code: 'unavailable' };
+    const wanted = (S.profile.gmailAccount || '').trim(); const want = normEmail(wanted); let only = '';
+    if (want) {
+      const id = await this.identity(mcp, want);
+      if (id.other) throw { code: 'wrong_account', connected: id.other, wanted };
+      if (id === 'unknown') only = ` (deliveredto:${wanted} OR to:${wanted})`;
+    }
     const from = retailerQ || GMAIL_STORES;
-    const q = `from:(${from}) (subject:(order OR confirmation OR receipt OR shipped OR purchase OR "your fix" OR checkout) OR category:purchases) newer_than:3y`;
+    const q = `from:(${from}) (subject:(order OR confirmation OR receipt OR shipped OR purchase OR "your fix" OR checkout) OR category:purchases) newer_than:3y${only}`;
     const out = []; let token;
     for (let page = 0; page < 3; page++) {
       const input = { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }; if (token) input.pageToken = token;

@@ -6,6 +6,7 @@ Object.assign(ACT, {
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
   invoices: () => { closeAllSheets(); openInvoices(); },
+  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); } catch { toast('Open this page’s Permissions menu in Claude and choose the Gmail account there.'); } },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },
@@ -145,6 +146,7 @@ function afterRender() {
   $('#pf-wl').onchange = (e) => { const kl = Object.assign({}, S.profile.kindLevels); kl[S.profile.workKind || 'work'] = +e.target.value; P({ kindLevels: kl }); };
   $('#pf-ics').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = Cal.importICS(await f.text()); const wk = weekKeyOf(today()); if (S.plans.get(wk)?.generated) planWeek(wk); toast(`Imported ${plural(n, 'event')} from the next three months.`); scheduleRender(); };
   $('#pf-restore').onchange = (e) => { const f = e.target.files[0]; if (f) importJSON(f); };
+  const gm = $('#pf-gmail'); if (gm) gm.onchange = (e) => { const v = e.target.value.trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('That doesn’t look like an email address.'); return; } P({ gmailAccount: v }); toast(v ? `Gmail import is limited to ${v}.` : 'Gmail import uses whichever account Claude has.'); };
 }
 
 /* ---------- planning rhythm ---------- */

@@ -694,7 +694,7 @@ const DEFAULT_PROFILE = () => ({
   workDays: [1, 2, 3, 4, 5], wfhDays: [], workKind: 'work',
   kindLevels: {}, formulas: [], formulaWeights: {}, styleWords: [], favColors: [], avoidColors: [],
   runsCold: false, runsHot: false, heels: true, repeatDays: 10, accessories: 2, favoriteLooks: '', notes: '',
-  interviewDone: false, autoPlan: true, created: today(),
+  interviewDone: false, autoPlan: true, gmailAccount: '', created: today(),
 });
 
 const Store = {
@@ -1890,7 +1890,7 @@ function mcpErrorCopy(e, server) {
   switch (e?.code) {
     case 'needs_reauth': return `Reconnect ${server} in claude.ai Settings → Connectors, then try again.`;
     case 'server_not_connected': return `Add the ${server} connector in claude.ai Settings → Connectors to use this.`;
-    case 'selection_required': return `Choose which ${server} account to use when Claude asks, then try again.`;
+    case 'selection_required': return server === 'Gmail' && S.profile.gmailAccount ? `Claude needs to know which Gmail account Valet should use. Choose ${S.profile.gmailAccount} when it asks, then try again.` : `Choose which ${server} account to use when Claude asks, then try again.`;
     case 'not_in_manifest': case 'approval_required': return `${server} access is off for Valet. Allow it from this page’s permissions to use it.`;
     case 'blocked_by_policy': return `Your organization doesn’t allow ${server} here.`;
     case 'server_unavailable': case 'rate_limited': return `${server} isn’t answering right now. Try again in a minute.`;
@@ -1900,11 +1900,36 @@ function mcpErrorCopy(e, server) {
 }
 
 /* ---------- Gmail order emails (inside Claude) ---------- */
+/* Gmail addresses compare the way Gmail delivers them: case, dots and +tags don't matter */
+function normEmail(e) {
+  const m = String(e || '').toLowerCase().match(/[^\s<>"',;]+@[^\s<>"',;]+/); if (!m) return '';
+  let [l, d] = m[0].split('@'); l = l.split('+')[0];
+  if (d === 'gmail.com' || d === 'googlemail.com') { l = l.replace(/\./g, ''); d = 'gmail.com'; }
+  return `${l}@${d}`;
+}
 const Mail = {
+  /* Which account is Claude's Gmail connection for this page? Reads addresses only: the sender of one sent
+     message (or the account in a message link). Returns 'match', {other: address}, or 'unknown'. */
+  async identity(mcp, want) {
+    const look = async (query) => (await mcp.callTool('Gmail', 'search_threads', { query, pageSize: 3, view: 'THREAD_VIEW_METADATA_ONLY' }, { cache: false })).payload?.threads || [];
+    const linkAcct = (t) => { const u = t?.viewUrl || t?.messages?.[0]?.viewUrl || ''; const m = u.match(/authuser=([^&#]+)/); return m ? normEmail(decodeURIComponent(m[1])) : ''; };
+    const verdict = (a) => (a === want ? 'match' : { other: a });
+    for (const t of await look('in:sent')) { const a = linkAcct(t) || normEmail(t.messages?.[0]?.sender); if (a) return verdict(a); }
+    const inbox = await look('in:inbox');
+    for (const t of inbox) { const a = linkAcct(t); if (a) return verdict(a); }
+    const rcpts = inbox.flatMap((t) => (t.messages || []).flatMap((m) => [...(m.toRecipients || []), ...(m.ccRecipients || [])])).map(normEmail);
+    return rcpts.includes(want) ? 'match' : 'unknown';
+  },
   async find(retailerQ) {
     const mcp = await window.claude?.use?.('mcp').catch(() => null); if (!mcp) throw { code: 'unavailable' };
+    const wanted = (S.profile.gmailAccount || '').trim(); const want = normEmail(wanted); let only = '';
+    if (want) {
+      const id = await this.identity(mcp, want);
+      if (id.other) throw { code: 'wrong_account', connected: id.other, wanted };
+      if (id === 'unknown') only = ` (deliveredto:${wanted} OR to:${wanted})`;
+    }
     const from = retailerQ || GMAIL_STORES;
-    const q = `from:(${from}) (subject:(order OR confirmation OR receipt OR shipped OR purchase OR "your fix" OR checkout) OR category:purchases) newer_than:3y`;
+    const q = `from:(${from}) (subject:(order OR confirmation OR receipt OR shipped OR purchase OR "your fix" OR checkout) OR category:purchases) newer_than:3y${only}`;
     const out = []; let token;
     for (let page = 0; page < 3; page++) {
       const input = { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }; if (token) input.pageToken = token;
@@ -2461,6 +2486,8 @@ function viewProfile() {
     <h3 class="section-title">Stores & imports</h3>
     <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your invoices, order emails and order pages.</p>
     <div class="actions"><button class="btn primary" data-act="invoices">${icon('upload')}Upload invoices</button><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
+    ${IN_CLAUDE ? `<label class="field"><span>Read order emails only from this Gmail account</span><input class="input" id="pf-gmail" type="email" inputmode="email" autocomplete="email" value="${esc(p.gmailAccount || '')}" placeholder="you@gmail.com"></label>
+    <p class="xs muted">Before reading any email, Valet checks that Claude’s Gmail connection is this account, and stops if it isn’t. Leave it blank to use whichever account Claude has.</p>` : ''}
   </div>
   <div class="card stack">
     <h3 class="section-title">Your data</h3>
@@ -2693,10 +2720,19 @@ function openRetailers() {
 async function openGmail(q, name) {
   const el = openSheet({ title: name ? `${name} orders in Gmail` : 'Orders in Gmail', wide: true, body: `<div class="row"><span class="spinner"></span>Searching your Gmail for order emails${name ? ' from ' + esc(name) : ' from Stitch Fix, Nordstrom, Gap, Old Navy and other clothing stores'}…</div>` });
   let threads;
-  try { threads = await Mail.find(q); } catch (e) { setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return; }
+  try { threads = await Mail.find(q); } catch (e) {
+    if (e?.code === 'wrong_account') {
+      setSheet(el, { body: `<div class="note warn">${icon('info')}<span>Claude is using <strong>${esc(e.connected)}</strong> for Gmail on this page. Valet only reads <strong>${esc(e.wanted)}</strong>, so it stopped before reading any email.</span></div>
+        <p class="small muted">Both accounts are connected to Claude. Open this page’s permissions, switch Gmail to ${esc(e.wanted)}, then search again. To read a different account instead, change the address in Profile → Stores & imports.</p>`,
+        foot: `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` });
+      return;
+    }
+    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return;
+  }
+  const acct = S.profile.gmailAccount ? `<div class="note">${icon('mail')}<span>Reading only <strong>${esc(S.profile.gmailAccount)}</strong>.</span></div>` : '';
   const done = new Set(S.profile.importedThreads || []);
-  if (!threads.length) { setSheet(el, { body: `<div class="empty"><h3>No order emails found</h3><p>Nothing matched in the Gmail account connected to Claude. If you shop with a different email address, connect that Gmail account in claude.ai Settings → Connectors, or paste orders instead.</p><button class="btn" data-act="paste-order">${icon('file')}Paste an order</button></div>` }); return; }
-  setSheet(el, { body: `<p class="small muted">${plural(threads.length, 'email')} found. Pick the orders to read${done.size ? '; ones already imported are unticked' : ''}.</p>
+  if (!threads.length) { setSheet(el, { body: `${acct}<div class="empty"><h3>No order emails found</h3><p>Nothing matched in ${S.profile.gmailAccount ? esc(S.profile.gmailAccount) : 'the Gmail account connected to Claude'}. If you shop with a different email address, connect that Gmail account in claude.ai Settings → Connectors, or paste orders instead.</p><button class="btn" data-act="paste-order">${icon('file')}Paste an order</button></div>` }); return; }
+  setSheet(el, { body: `${acct}<p class="small muted">${plural(threads.length, 'email')} found. Pick the orders to read${done.size ? '; ones already imported are unticked' : ''}.</p>
     <div class="list">${threads.map((t) => `<label class="li" style="cursor:pointer"><input type="checkbox" class="check" data-t="${esc(t.id)}" ${done.has(t.id) ? '' : 'checked'}><div class="grow" style="min-width:0"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.subject)}</strong><span class="small muted">${esc(t.from)} · ${t.date ? fmtShort(t.date) + ' ' + t.date.slice(0, 4) : ''}</span></div>${done.has(t.id) ? '<span class="badge">Imported</span>' : ''}</label>`).join('')}</div>`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="gm-go">Read selected</button>` });
   el.querySelector('[data-close2]').onclick = el.close;
@@ -3238,6 +3274,7 @@ Object.assign(ACT, {
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
   invoices: () => { closeAllSheets(); openInvoices(); },
+  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); } catch { toast('Open this page’s Permissions menu in Claude and choose the Gmail account there.'); } },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },
@@ -3377,6 +3414,7 @@ function afterRender() {
   $('#pf-wl').onchange = (e) => { const kl = Object.assign({}, S.profile.kindLevels); kl[S.profile.workKind || 'work'] = +e.target.value; P({ kindLevels: kl }); };
   $('#pf-ics').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = Cal.importICS(await f.text()); const wk = weekKeyOf(today()); if (S.plans.get(wk)?.generated) planWeek(wk); toast(`Imported ${plural(n, 'event')} from the next three months.`); scheduleRender(); };
   $('#pf-restore').onchange = (e) => { const f = e.target.files[0]; if (f) importJSON(f); };
+  const gm = $('#pf-gmail'); if (gm) gm.onchange = (e) => { const v = e.target.value.trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('That doesn’t look like an email address.'); return; } P({ gmailAccount: v }); toast(v ? `Gmail import is limited to ${v}.` : 'Gmail import uses whichever account Claude has.'); };
 }
 
 /* ---------- planning rhythm ---------- */

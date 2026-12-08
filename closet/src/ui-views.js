@@ -288,6 +288,8 @@ function viewProfile() {
     <h3 class="section-title">Stores & imports</h3>
     <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your invoices, order emails and order pages.</p>
     <div class="actions"><button class="btn primary" data-act="invoices">${icon('upload')}Upload invoices</button><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
+    ${IN_CLAUDE ? `<label class="field"><span>Read order emails only from this Gmail account</span><input class="input" id="pf-gmail" type="email" inputmode="email" autocomplete="email" value="${esc(p.gmailAccount || '')}" placeholder="you@gmail.com"></label>
+    <p class="xs muted">Before reading any email, Valet checks that Claude’s Gmail connection is this account, and stops if it isn’t. Leave it blank to use whichever account Claude has.</p>` : ''}
   </div>
   <div class="card stack">
     <h3 class="section-title">Your data</h3>
