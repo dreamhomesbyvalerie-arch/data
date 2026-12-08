@@ -149,7 +149,7 @@ function afterRender() {
   const gs = $('#pf-gmail-state');
   if (gs) (async () => {
     const perms = await window.claude?.use?.('permissions').catch(() => null);
-    const st = perms ? await perms.state('mcp:Gmail').catch(() => 'unavailable') : 'unavailable';
+    const st = perms ? await perms.state('mcp:' + GMAIL_SERVER).catch(() => 'unavailable') : 'unavailable';
     const acct = S.profile.gmailAccount;
     gs.textContent = { granted: `Allowed${acct ? `. Valet checks it’s ${acct} before reading.` : '.'}`, prompt: `Claude asks the first time you search${acct ? `. Choose ${acct}.` : '.'}`, denied: `Turned off for Valet. Tap Manage to allow it${acct ? ` and choose ${acct}` : ''}.` }[st] || 'Not available in this view.';
   })();
