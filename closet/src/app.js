@@ -13,6 +13,7 @@ Object.assign(ACT, {
   csv: () => { closeAllSheets(); openCSV(); },
   'csv-template': () => saveFile('valet-closet-template.csv', CSV_TEMPLATE, 'text/csv'),
   retailers: () => { closeAllSheets(); openRetailers(); },
+  'store-link': () => { closeAllSheets(); openStoreLink(); },
   interview: () => { closeAllSheets(); Interview.open(); },
   'load-sample': () => { loadSampleCloset(); S.plans.forEach((p, id) => Store.del('plans', id)); autoPlan(); toast('Sample closet loaded. Remove it any time from Today or Profile.'); go('today'); render(); },
   'remove-sample': () => confirmSheet('Remove the sample closet?', 'Sample pieces and plans that use them are removed. Anything you added stays.', 'Remove', () => { removeSampleCloset(); for (const [id, p] of [...S.plans]) { for (const d of Object.keys(p.days || {})) p.days[d].items = (p.days[d].items || []).filter((x) => S.items.get(x)); Store.put('plans', p); } autoPlan(); render(); }),

@@ -38,6 +38,7 @@ function openItemSheet(id, preset = {}) {
     <div class="grid2"><label class="field"><span>Status</span>${selectHTML('ie-status', Object.entries(STATUSES), it.status || 'active')}</label>
       <label class="field"><span>Wears before Valet</span><input class="input num" id="ie-prior" inputmode="numeric" value="${it.priorWears || ''}" placeholder="0"></label></div>
     <label class="field"><span>Notes</span><textarea class="input" id="ie-notes" style="min-height:70px" placeholder="Care, fit, tailoring, who gave it to you…">${esc(it.notes)}</textarea></label>
+    <label class="field"><span>Store page${it.link ? ` · <a href="${esc(it.link)}" target="_blank" rel="noopener">open it</a>` : ''}</span><input class="input" id="ie-link" inputmode="url" value="${esc(it.link || '')}" placeholder="https://"></label>
     <div class="grid2"><label class="field"><span>Order / invoice #</span><input class="input" id="ie-order" value="${esc(it.orderNo || '')}"></label>${it.receipt ? `<div class="field"><span>Invoice</span><button class="btn" id="ie-receipt" style="justify-content:flex-start;min-width:0">${icon('file')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.receipt.n || 'View invoice')}</span></button></div>` : ''}</div>
     ${existing ? `<div class="card flat stack"><div class="row between wrap"><strong>Wear log</strong><div class="row"><input class="input" type="date" id="ie-wdate" value="${today()}" style="width:150px;min-height:34px"><button class="btn sm primary" id="ie-logwear">${icon('check')}Log wear</button></div></div>
       ${(it.wears || []).length ? `<div class="wear-dots">${[...it.wears].reverse().slice(0, 40).map((d) => `<button class="chip" data-wd="${d}" title="Remove this wear">${fmtShort(d)}${d.slice(0, 4) !== today().slice(0, 4) ? ' ' + d.slice(0, 4) : ''} ×</button>`).join('')}</div>` : '<p class="small muted">Not worn yet.</p>'}</div>
@@ -51,7 +52,7 @@ function openItemSheet(id, preset = {}) {
       it.pattern = $('#ie-pattern', el).value; it.material = $('#ie-mat', el).value; it.warmth = +$('#ie-warm', el).value; it.formality = +$('#ie-form', el).value;
       it.seasons = pressedVals($('#ie-seasons', el)); it.occasions = pressedVals($('#ie-occ', el)); it.brand = $('#ie-brand', el).value.trim(); it.store = $('#ie-store', el).value.trim();
       it.price = parseMoney($('#ie-price', el).value); it.purchased = $('#ie-date', el).value; it.size = $('#ie-size', el).value.trim(); it.status = $('#ie-status', el).value;
-      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0; it.orderNo = $('#ie-order', el).value.trim();
+      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0; it.orderNo = $('#ie-order', el).value.trim(); it.link = safeHttps($('#ie-link', el).value) || '';
     };
     const redrawPiece = () => { read(); $('#ie-piece', el).innerHTML = pieceHTML(it, { cls: 'tall' }); };
     const bind = () => {
@@ -113,6 +114,7 @@ function openAddSheet() {
   openSheet({ title: 'Add to your closet', body: `<div class="list">
     <label class="li-btn" style="cursor:pointer">${icon('camera')}<span class="grow"><strong>Photos</strong><br><span class="small muted">Snap or pick one or many. Valet reads the colors${AI.on && AI.images ? ' and Claude fills in the details' : ''}.</span></span>${icon('right')}<input type="file" accept="image/*" multiple id="add-photos" hidden></label>
     <label class="li-btn" style="cursor:pointer">${icon('file')}<span class="grow"><strong>Invoices & receipts</strong><br><span class="small muted">PDF invoices, receipt photos or saved order emails. Valet finds every piece and keeps the invoice.</span></span>${icon('right')}<input type="file" multiple accept="${INVOICE_ACCEPT}" id="add-invoices" hidden></label>
+    ${opt('store-link', 'link', 'From a store website', 'Find it on Nordstrom, Gap or any store’s site and bring it back with its link and store photo.')}
     ${opt('new-item', 'edit', 'One piece by hand', 'Type it in. Takes 20 seconds.')}
     ${opt('paste-order', 'file', 'Paste an order email or receipt', 'Stitch Fix, Nordstrom, Gap, Old Navy or any store.')}
     ${IN_CLAUDE ? opt('gmail', 'mail', 'Find orders in Gmail', 'Searches order confirmations from 25+ clothing stores.') : ''}

@@ -340,3 +340,11 @@ button.piece:hover { box-shadow: inset 0 0 0 2px var(--accent); }
 .look .board .col { gap: 6px; }
 .look .piece { border-radius: 9px; }
 .chat-a { background: var(--surface); border-radius: 14px; padding: 12px 14px; }
+/* add from a store website */
+a.chip { text-decoration: none; }
+a.chip:hover { border-color: color-mix(in srgb, var(--ink) 25%, var(--line)); }
+.fold { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
+.fold > summary { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary .ic { flex: none; margin-top: 2px; color: var(--accent); }
+.fold[open] > summary { padding-bottom: 4px; border-bottom: 1px solid var(--line); }
