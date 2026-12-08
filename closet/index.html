@@ -503,7 +503,7 @@ const RETAILERS = [
   { k: 'stitchfix', name: 'Stitch Fix', mark: 'SF', q: 'stitchfix.com',
     how: 'In the Stitch Fix app or site, open your account’s order history and open a Fix. Select the item list (brand, name, price), copy, and paste it here. Fix checkout emails work too.' },
   { k: 'nordstrom', name: 'Nordstrom', mark: 'N', q: 'nordstrom.com',
-    how: 'Sign in at nordstrom.com and open Purchases. Open an order, copy the page text, and paste it here. Order and shipping emails work too.' },
+    how: 'Sign in at nordstrom.com and open Purchases. Open an order and save it as a PDF (Print, then Save as PDF) to upload, or copy the page text and paste it. Order emails work too.' },
   { k: 'gapinc', name: 'Gap · Old Navy · Banana Republic · Athleta', mark: 'G', q: 'gap.com OR oldnavy.com OR bananarepublic.com OR athleta.com',
     how: 'These four brands share one account. Sign in to any of them and open Order History; orders from all four show up together. Copy an order and paste it here.' },
   { k: 'amazon', name: 'Amazon', mark: 'a', q: 'amazon.com',
@@ -832,6 +832,18 @@ const Store = {
     if (this.loadingPhotos.has(k) || !this.idb) return; this.loadingPhotos.add(k);
     const b = await this.idbReq('photos', 'readonly', (s) => s.get(k)).catch(() => null);
     if (b) { this.photoCache.set(k, URL.createObjectURL(b)); $$(`img[data-pk="${k}"]`).forEach((im) => { im.src = this.photoCache.get(k); im.hidden = false; im.nextElementSibling?.remove?.(); }); }
+  },
+  /* invoices and receipts kept with pieces: {a,u} asset · {k} IndexedDB blob; n = file name */
+  async saveFile(blob, name) {
+    if (!blob || blob.size > 15e6) return null;
+    if (this.mode === 'cloud' && this.assets) { try { const r = await this.assets.upload(blob); return { a: r.id, u: r.url, n: name, t: blob.type }; } catch { return null; } }
+    if (this.mode === 'local' && this.idb) { try { const k = uid('f'); await this.idbReq('photos', 'readwrite', (s) => s.put(blob, k)); return { k, n: name, t: blob.type }; } catch { return null; } }
+    return null;
+  },
+  async fileURL(ref) {
+    if (!ref) return null; if (ref.u) return ref.u; if (ref.a) return '/_blob/' + ref.a;
+    if (ref.k && this.idb) { const b = await this.idbReq('photos', 'readonly', (s) => s.get(ref.k)).catch(() => null); return b ? URL.createObjectURL(b) : null; }
+    return null;
   },
   async deletePhoto(ref) {
     if (!ref) return;
@@ -1483,7 +1495,15 @@ const SUB_HINTS = [
   [/watch/i, 'accessory', 'Watch'], [/\bring\b/i, 'accessory', 'Ring'], [/scarf|wrap\b|pashmina/i, 'accessory', 'Scarf'], [/belt/i, 'accessory', 'Belt'],
   [/\bhat\b|beanie|cap\b|fedora|beret/i, 'accessory', 'Hat'], [/sunglass/i, 'accessory', 'Sunglasses'], [/claw clip|scrunchie|headband|hair/i, 'accessory', 'Hair accessory'],
 ];
-function inferCategory(text) { for (const [re, cat, sub] of SUB_HINTS) if (re.test(text)) return { cat, sub }; return { cat: 'top', sub: 'Tee' }; }
+function inferCategory(text) { for (const [re, cat, sub] of SUB_HINTS) if (re.test(text)) return { cat, sub, sure: true }; return { cat: 'top', sub: 'Tee', sure: false }; }
+const NON_APPAREL = /\b(candle|diffuser|mug|tumbler|lotion|perfume|fragrance|eau de|cologne|serum|shampoo|conditioner|makeup|lipstick|mascara|skincare|moisturi[sz]er|cleanser|nail polish|gift card|gift wrap|gift box|blanket|throw|pillow|towel|sheet set|duvet|frame|vase|book|toy|puzzle|charger|phone case|water bottle|razor|home fragrance)\b/i;
+// receipt shorthand → words, and SHOUTING → Title Case
+const ABBREV = { JKT: 'Jacket', JCKT: 'Jacket', SWTR: 'Sweater', SWT: 'Sweater', PNT: 'Pant', PNTS: 'Pants', SHRT: 'Shirt', DRS: 'Dress', SKRT: 'Skirt', CRDGN: 'Cardigan', CARDI: 'Cardigan', TNK: 'Tank', BLS: 'Blouse', LS: 'Long-sleeve', SS: 'Short-sleeve', CRW: 'Crew', NK: 'Neck', BTN: 'Button', DNM: 'Denim', BLK: 'Black', WHT: 'White', NVY: 'Navy', GRY: 'Grey', HTHR: 'Heather', WMNS: "Women's", W: "Women's" };
+function tidyName(n) {
+  let s = String(n).replace(/\s+/g, ' ').trim();
+  if (s === s.toUpperCase() && /[A-Z]{3}/.test(s)) s = s.split(' ').map((w) => ABBREV[w.replace(/[^A-Z]/g, '')] || (w.length <= 2 && /\d/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
+  return s.slice(0, 80);
+}
 
 const COLOR_WORDS = [
   [/\b(black|onyx|jet|noir)\b/i, 'black'], [/\b(charcoal|graphite|heather charcoal)\b/i, 'charcoal'], [/\b(gr[ae]y|heather|slate|silver gr)/i, 'grey'],
@@ -1531,42 +1551,101 @@ function detectDate(text) {
 /* Order email / order page text → candidate items.
    Works line by line: every product price anchors an item; the name is the nearest
    meaningful line above it, with Color / Size lines picked up in between. */
-const SKIP_LINE = /^(sub ?total|total|tax|estimated|shipping|delivery|discount|savings|promo|you saved|order (total|summary|number|#)|item ?#|style ?#|sku|qty|quantity|price|payment|visa|mastercard|amex|card ending|gift card|rewards|points|balance|ship(ping)? to|bill(ing)? to|return|track|view|questions|need help|thank you|hi |hello|dear|free shipping|merchandise|original price|now\b|was\b|sale price|final sale|in stock|arrives|est\.? delivery|styling fee|credit|applied|keep|kept|returned|send back|checkout)/i;
+const SKIP_LINE = /^(sub ?total|total|tax|estimated|shipping|delivery|discount|savings|promo|you saved|order (total|summary|number|#|date)|item ?#|style ?#|sku|qty|quantity|price|payment|visa|mastercard|amex|discover|card ending|gift card|rewards|points|balance|ship(ping)? to|bill(ing)? to|sold to|return|track|view|questions|need help|thank you|hi |hello|dear|free shipping|merchandise|original price|now\b|was\b|sale price|final sale|in stock|arrives|est\.? delivery|styling fee|credit|applied|returned|send back|checkout|amount|invoice|page \d|cash|change due|tender|auth)/i;
+const MONEY_WORDS = /\b(sub ?total|total|tax|shipping|handling|discount|savings|you saved|fee|credit|refund|balance|paid|amount due|gift card|promo|coupon|reward|tender|change due|cash|visa|mastercard|amex)\b/i;
+const COLOR_ATTR = /colou?r\s*[:\-]\s*([A-Za-z][\w /&'-]{1,24}?)(?=\s{2,}|\s+size\b|\s+qty\b|\s*\$|$)/i;
+const SIZE_ATTR = /\bsize\s*[:\-]?\s*([A-Z0-9][\w./-]{0,7})(?=\s|$)/i;
+const PRICE_DOLLAR =/(?:\$|USD\s?)\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/g;
+const PRICE_BARE = /(?:^|\s)(\d{1,4}(?:,\d{3})*\.\d{2})(?=\s*[A-Z]?\s*$|\s{2,}|\s+\d)/g;
+function detectOrderNo(text) {
+  const m = String(text).match(/\b(?:order|invoice|confirmation|receipt|transaction|fix)\s*(?:#|no\.?|number|id)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,24})\b/i);
+  return m && /\d/.test(m[1]) ? m[1] : '';
+}
+/* Order email / invoice / order page text → candidate items.
+   Every product price anchors an item. A table row ("Name   Size M   1   $59.00   $59.00") gives the name
+   from its longest text cell; otherwise the name is the nearest meaningful line above the price. */
 function parseOrderText(text, defaults = {}) {
-  const store = defaults.store || detectStore(text); const date = defaults.date || detectDate(text) || today();
-  const lines = text.replace(/ /g, ' ').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const store = defaults.store || detectStore(text); const date = defaults.date || detectDate(text) || today(); const orderNo = detectOrderNo(text);
+  const lines = text.replace(/ /g, ' ').replace(/\r/g, '').split('\n').map((l) => l.replace(/[ \t]+$/, '')).filter((l) => l.trim());
+  const priceRe = /\$|USD\s?\d/.test(text) ? PRICE_DOLLAR : PRICE_BARE;
   const items = []; let lastPriceIdx = -1;
+  const cleanCell = (c) => c.replace(/colou?r\s*[:\-].*$/i, '').replace(/\bsize\s*[:\-]?\s*\S+.*$/i, '').replace(/\b(qty|quantity)\s*[:\-]?\s*\d+\b/ig, '')
+    .replace(/^(kept|keep|item|style|sku|product)\s*[:#]?\s*/i, '').replace(/^\d{5,}\s+/, '').replace(/^\d{1,2}\s*x\s+/i, '').replace(/\s+x\s*\d+$/i, '').replace(/\s+\d{1,2}$/, '').replace(/[|•·]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   for (let i = 0; i < lines.length; i++) {
-    const L = lines[i];
-    const pm = L.match(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/); if (!pm) continue;
-    if (SKIP_LINE.test(L) || /total|tax|shipping|discount|savings|you saved|fee|credit/i.test(L)) { lastPriceIdx = i; continue; }
-    const price = parseMoney(pm[1]);
-    if (price == null || price <= 0) continue;
-    let name = '', color = '', size = '', brand = '';
-    const inline = L.replace(pm[0], '').replace(/\s{2,}/g, ' ').replace(/[–—-]\s*$/, '').trim();
-    if (inline.length > 3 && /[a-z]{3}/i.test(inline) && !SKIP_LINE.test(inline) && !/^(qty|price|each|ea\.?|x\s?\d)/i.test(inline)) name = inline;
-    for (let j = i - 1; j > lastPriceIdx && j >= i - 6; j--) {
-      const P = lines[j];
-      const cm = P.match(/^colou?r\s*[:\-]?\s*(.+)$/i); if (cm) { color = color || cm[1]; continue; }
-      const sm = P.match(/^size\s*[:\-]?\s*(.+)$/i); if (sm) { size = size || sm[1]; continue; }
+    const raw = lines[i]; const L = raw.trim();
+    const prices = [...raw.matchAll(new RegExp(priceRe.source, 'g'))].map((m) => parseMoney(m[1])).filter((v) => v > 0);
+    if (!prices.length) continue;
+    if (SKIP_LINE.test(L) || MONEY_WORDS.test(L) || /^-|\(\$/.test(L)) { lastPriceIdx = i; continue; }
+    const price = Math.min(...prices);
+    let color = (raw.match(/colou?r\s*[:\-]\s*([A-Za-z][\w /&'-]{1,24}?)(?=\s{2,}|\s+size\b|\s+qty\b|\s*\$|$)/i) || [])[1] || '';
+    let size = (raw.match(/\bsize\s*[:\-]?\s*([A-Z0-9][\w./-]{0,7})(?=\s|$)/i) || [])[1] || '';
+    let brand = '';
+    const cells = raw.replace(new RegExp(priceRe.source, 'g'), '   ').split(/\s{3,}|\t/).map(cleanCell)
+      .filter((c) => /[a-z]{3}/i.test(c) && !SKIP_LINE.test(c) && !/^(each|ea\.?|price|total|item|description|unit)$/i.test(c));
+    let name = cells.sort((a, b) => b.length - a.length)[0] || '';
+    // a table row names itself; its color/size sit on the same line or just below, never above
+    if (!name) for (let j = i - 1; j > lastPriceIdx && j >= i - 6; j--) {
+      const P = lines[j].trim();
+      if (/^(colou?r|size)\b/i.test(P)) {
+        if (name) break; // attributes above the name belong to the previous piece
+        const cm = P.match(COLOR_ATTR); if (cm && !color) color = cm[1]; const sm = P.match(SIZE_ATTR); if (sm && !size) size = sm[1]; continue;
+      }
       if (/^(qty|quantity|item|style|sku|#|\d+$|ea|each|price|sale|final|was|now|in stock|ships|arrives)/i.test(P) || SKIP_LINE.test(P)) continue;
-      if (/\$\d/.test(P)) continue;
-      if (!name && /[a-z]{3}/i.test(P) && P.length <= 90) { name = P; continue; }
+      if (/\$\d|\d\.\d{2}\b/.test(P)) continue;
+      const pc = cleanCell(P);
+      if (!name && /[a-z]{3}/i.test(pc) && pc.length <= 90) { name = pc; continue; }
       if (name && !brand && P.length <= 40 && /^[A-Z0-9&'.\s-]+$|^[A-Z][\w'.-]*(\s(&|[A-Z][\w&'.-]*)){0,4}$/.test(P)) { brand = P; break; }
     }
     for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
-      const P = lines[j]; const cm = P.match(/^colou?r\s*[:\-]?\s*(.+)$/i); if (cm && !color) color = cm[1]; const sm = P.match(/^size\s*[:\-]?\s*(.+)$/i); if (sm && !size) size = sm[1];
+      const P = lines[j].trim(); if (!/^(colou?r|size)\b/i.test(P)) break; // only this piece's own attribute lines
+      const cm = P.match(COLOR_ATTR); if (cm && !color) color = cm[1]; const sm = P.match(SIZE_ATTR); if (sm && !size) size = sm[1];
     }
     lastPriceIdx = i;
-    if (!name || name.length < 3) continue;
+    if (!name || name.length < 3 || NON_APPAREL.test(name)) continue;
+    name = tidyName(name);
     if (items.some((x) => x.name === name && x.price === price)) continue;
-    const text2 = `${name} ${color}`; const { cat, sub } = inferCategory(name);
-    const [w, f] = subDefaults(sub);
-    items.push({ name: name.replace(/\s+/g, ' ').slice(0, 80), brand: brand && brand.toLowerCase() !== store.toLowerCase() ? brand : '', store, price, purchased: date,
-      size: size.slice(0, 20), colors: inferColors(text2).length ? inferColors(text2) : ['black'], colorGuessed: !inferColors(text2).length,
+    const text2 = `${name} ${color}`; const { cat, sub, sure } = inferCategory(name);
+    const [w, f] = subDefaults(sub); const cols = inferColors(text2);
+    items.push({ name, brand: brand && brand.toLowerCase() !== store.toLowerCase() ? brand : '', store, price, purchased: date, orderNo, unsure: !sure,
+      size: String(size).trim().slice(0, 20), colors: cols.length ? cols : ['black'], colorGuessed: !cols.length,
       pattern: inferPattern(text2), material: inferMaterial(name), cat, sub, warmth: w, formality: f });
   }
   return items;
+}
+const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function findDupe(c) { const n = normName(c.name); return n ? itemsArr().find((i) => normName(i.name) === n && (!c.price || !i.price || Math.abs(i.price - c.price) < 0.01)) : null; }
+
+/* saved emails and web pages → plain text that keeps table rows on one line */
+function htmlToText(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'); doc.querySelectorAll('script,style,head,noscript,template').forEach((n) => n.remove());
+  const BLOCK = /^(P|DIV|TR|LI|H[1-6]|TABLE|SECTION|ARTICLE|HEADER|FOOTER|UL|OL|DL|DT|DD|TBODY|THEAD|TFOOT|BLOCKQUOTE|CENTER|ADDRESS)$/;
+  let out = '';
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; } if (n.nodeType !== 1) return;
+    const t = n.tagName; if (t === 'BR') { out += '\n'; return; }
+    for (const c of n.childNodes) walk(c);
+    if (t === 'TD' || t === 'TH') out += '   '; else if (BLOCK.test(t)) out += '\n';
+  };
+  walk(doc.body || doc.documentElement);
+  return out.split('\n').map((l) => l.replace(/ {3,}/g, '   ').trim()).filter(Boolean).join('\n');
+}
+function emlToText(raw) {
+  const split = (block) => { const k = block.search(/\r?\n\r?\n/); return k < 0 ? [block, ''] : [block.slice(0, k).replace(/\r?\n[ \t]+/g, ' '), block.slice(k).replace(/^\r?\n\r?\n/, '')]; };
+  const [head] = split(raw); const hv = (h, k) => (h.match(new RegExp(`^${k}:\\s*(.*)$`, 'mi')) || [])[1] || '';
+  const decodeWords = (s) => s.replace(/=\?([\w-]+)\?([QB])\?([^?]*)\?=/gi, (m, cs, enc, txt) => { try { const bytes = enc.toUpperCase() === 'B' ? Uint8Array.from(atob(txt), (c) => c.charCodeAt(0)) : qpBytes(txt.replace(/_/g, ' ')); return new TextDecoder(cs).decode(bytes); } catch { return txt; } });
+  const qpBytes = (s) => { const out = []; for (let i = 0; i < s.length; i++) { if (s[i] === '=' && /[0-9A-F]{2}/i.test(s.substr(i + 1, 2))) { out.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else out.push(s.charCodeAt(i) & 255); } return new Uint8Array(out); };
+  const decode = (body, enc, cs) => { try { if (enc === 'base64') return new TextDecoder(cs).decode(Uint8Array.from(atob(body.replace(/\s+/g, '')), (c) => c.charCodeAt(0))); if (enc === 'quoted-printable') return new TextDecoder(cs).decode(qpBytes(body.replace(/=\r?\n/g, ''))); } catch { /* keep raw */ } return body; };
+  const parts = [];
+  const walk = (block, depth = 0) => {
+    const [h, body] = split(block); const ct = (hv(h, 'Content-Type').split(';')[0] || 'text/plain').trim().toLowerCase();
+    const enc = hv(h, 'Content-Transfer-Encoding').trim().toLowerCase(); const cs = (h.match(/charset="?([\w-]+)/i) || [])[1] || 'utf-8';
+    if (ct.startsWith('multipart/') && depth < 6) { const b = (h.match(/boundary="?([^";\r\n]+)"?/i) || [])[1]; if (b) body.split('--' + b).slice(1).forEach((p) => { if (!p.startsWith('--')) walk(p.replace(/^\r?\n/, ''), depth + 1); }); }
+    else if (ct.startsWith('text/')) parts.push({ ct, text: decode(body, enc, cs) });
+  };
+  walk(raw);
+  const html = parts.find((p) => p.ct === 'text/html'); const plain = parts.find((p) => p.ct === 'text/plain');
+  const text = html ? htmlToText(html.text) : plain ? plain.text : raw;
+  return { text, subject: decodeWords(hv(head, 'Subject')), from: decodeWords(hv(head, 'From')), date: (() => { const d = Date.parse(hv(head, 'Date')); return isNaN(d) ? '' : iso(new Date(d)); })() };
 }
 
 /* CSV → items, with forgiving column names */
@@ -1851,7 +1930,7 @@ const AI = {
   async init() {
     if (!IN_CLAUDE) return;
     this.s = await window.claude.use('sample').catch(() => null);
-    if (this.s) { this.on = true; const lim = await this.s.limits().catch(() => null); this.images = !!lim?.images; }
+    if (this.s) { this.on = true; const lim = await this.s.limits().catch(() => null); this.images = !!lim?.images; this.imgMax = lim?.images?.maxCount || 4; }
   },
   async json(prompt, tier = 'default', images) {
     if (!this.on) throw { code: 'unavailable' };
@@ -1876,10 +1955,16 @@ const AI = {
 Reply with only JSON: {"name":"short descriptive name, e.g. Camel cable-knit sweater","cat":"category key","sub":"subtype from that category","colors":["1-2 colour keys, main first"],"pattern":"pattern","material":"material or empty","warmth":1-5,"formality":1-5,"seasons":["spring","summer","fall","winter" subset, empty if year-round]}
 Warmth 1 = breezy summer piece, 5 = winter coat. Formality 1 = lounge, 2 = casual, 3 = smart casual, 4 = polished/business, 5 = formal.`, 'quick', [blob]);
   },
+  orderRules() {
+    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and skip totals, tax, shipping and fees. Use the price actually paid for one unit. ${this.vocab()}
+Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD order date or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.`;
+  },
   async parseOrder(text, hint = '') {
-    return this.json(`Extract the clothing, shoes, bags and accessories purchased in this order text. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and skip totals, tax, shipping and fees. ${this.vocab()}
-Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.
+    return this.json(`${this.orderRules()}
 ${hint ? 'Context: ' + hint + '\n' : ''}ORDER TEXT:\n${text.slice(0, 14000)}`, 'default');
+  },
+  async parseOrderImages(blobs, hint = '') {
+    return this.json(`The attached image${blobs.length > 1 ? 's are pages of' : ' is'} an invoice, receipt, packing slip or order confirmation. ${this.orderRules()}${hint ? '\nContext: ' + hint : ''}`, 'default', blobs.slice(0, this.imgMax || 4));
   },
   async stylist(question, date) {
     const ctx = dayContext(date);
@@ -2106,7 +2191,7 @@ function viewWelcome() {
       <p class="muted" style="font-size:16px;max-width:46ch">Valet learns your style, reads the forecast and your calendar, and lays out a week of outfits from the clothes you already own. Every Sunday it plans the next one.</p>
       <div class="steps">
         <div class="step"><b>1</b><div><strong>Tell Valet your style.</strong> <span class="muted">A three-minute interview about your go-to looks and your week.</span></div></div>
-        <div class="step"><b>2</b><div><strong>Bring in your pieces.</strong> <span class="muted">Photos, order emails from Stitch Fix, Nordstrom, Gap or Old Navy, or a spreadsheet.</span></div></div>
+        <div class="step"><b>2</b><div><strong>Bring in your pieces.</strong> <span class="muted">Photos, invoices and order emails from Stitch Fix, Nordstrom, Gap or Old Navy, or a spreadsheet.</span></div></div>
         <div class="step"><b>3</b><div><strong>Wear, tap, learn.</strong> <span class="muted">Log what you wore and see cost per wear, favorites and forgotten pieces.</span></div></div>
       </div>
       <div class="actions"><button class="btn primary" data-act="interview">${icon('sparkles')}Start the style interview</button><button class="btn" data-act="add">${icon('plus')}Add pieces first</button></div>
@@ -2374,8 +2459,8 @@ function viewProfile() {
   </div>
   <div class="card stack">
     <h3 class="section-title">Stores & imports</h3>
-    <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your order emails and order pages.</p>
-    <div class="actions"><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
+    <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your invoices, order emails and order pages.</p>
+    <div class="actions"><button class="btn primary" data-act="invoices">${icon('upload')}Upload invoices</button><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
   </div>
   <div class="card stack">
     <h3 class="section-title">Your data</h3>
@@ -2429,7 +2514,8 @@ function openItemSheet(id, preset = {}) {
     <div class="grid2"><label class="field"><span>Status</span>${selectHTML('ie-status', Object.entries(STATUSES), it.status || 'active')}</label>
       <label class="field"><span>Wears before Valet</span><input class="input num" id="ie-prior" inputmode="numeric" value="${it.priorWears || ''}" placeholder="0"></label></div>
     <label class="field"><span>Notes</span><textarea class="input" id="ie-notes" style="min-height:70px" placeholder="Care, fit, tailoring, who gave it to you…">${esc(it.notes)}</textarea></label>
-    ${existing ? `<div class="card flat stack"><div class="row between"><strong>Wear log</strong><div class="row"><input class="input" type="date" id="ie-wdate" value="${today()}" style="width:150px;min-height:34px"><button class="btn sm primary" id="ie-logwear">${icon('check')}Log wear</button></div></div>
+    <div class="grid2"><label class="field"><span>Order / invoice #</span><input class="input" id="ie-order" value="${esc(it.orderNo || '')}"></label>${it.receipt ? `<div class="field"><span>Invoice</span><button class="btn" id="ie-receipt" style="justify-content:flex-start;min-width:0">${icon('file')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.receipt.n || 'View invoice')}</span></button></div>` : ''}</div>
+    ${existing ? `<div class="card flat stack"><div class="row between wrap"><strong>Wear log</strong><div class="row"><input class="input" type="date" id="ie-wdate" value="${today()}" style="width:150px;min-height:34px"><button class="btn sm primary" id="ie-logwear">${icon('check')}Log wear</button></div></div>
       ${(it.wears || []).length ? `<div class="wear-dots">${[...it.wears].reverse().slice(0, 40).map((d) => `<button class="chip" data-wd="${d}" title="Remove this wear">${fmtShort(d)}${d.slice(0, 4) !== today().slice(0, 4) ? ' ' + d.slice(0, 4) : ''} ×</button>`).join('')}</div>` : '<p class="small muted">Not worn yet.</p>'}</div>
       <button class="btn" id="ie-style">${icon('sparkles')}Style this piece</button><div id="ie-looks" class="looks-grid"></div>` : ''}`;
   };
@@ -2441,7 +2527,7 @@ function openItemSheet(id, preset = {}) {
       it.pattern = $('#ie-pattern', el).value; it.material = $('#ie-mat', el).value; it.warmth = +$('#ie-warm', el).value; it.formality = +$('#ie-form', el).value;
       it.seasons = pressedVals($('#ie-seasons', el)); it.occasions = pressedVals($('#ie-occ', el)); it.brand = $('#ie-brand', el).value.trim(); it.store = $('#ie-store', el).value.trim();
       it.price = parseMoney($('#ie-price', el).value); it.purchased = $('#ie-date', el).value; it.size = $('#ie-size', el).value.trim(); it.status = $('#ie-status', el).value;
-      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0;
+      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0; it.orderNo = $('#ie-order', el).value.trim();
     };
     const redrawPiece = () => { read(); $('#ie-piece', el).innerHTML = pieceHTML(it, { cls: 'tall' }); };
     const bind = () => {
@@ -2456,6 +2542,10 @@ function openItemSheet(id, preset = {}) {
         catch { toast('That photo couldn’t be opened. Try a JPEG or PNG.'); return; }
         setSheet(el, { body: body() }); bind();
       };
+      $('#ie-receipt', el)?.addEventListener('click', async () => {
+        const url = await Store.fileURL(it.receipt); if (!url) { toast('That invoice isn’t saved on this device.'); return; }
+        const a = document.createElement('a'); a.href = new URL(url, location.href).href; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+      });
       $('#ie-nophoto', el)?.addEventListener('click', () => { read(); Store.deletePhoto(it.photo); it.photo = null; setSheet(el, { body: body() }); bind(); });
       $('#ie-ai', el)?.addEventListener('click', async (e) => {
         const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner"></span>Reading…';
@@ -2498,12 +2588,14 @@ function openAddSheet() {
   const opt = (act, ic, t, d, extra = '') => `<button class="li-btn" data-act="${act}">${icon(ic)}<span class="grow"><strong>${t}</strong><br><span class="small muted">${d}</span></span>${extra}${icon('right')}</button>`;
   openSheet({ title: 'Add to your closet', body: `<div class="list">
     <label class="li-btn" style="cursor:pointer">${icon('camera')}<span class="grow"><strong>Photos</strong><br><span class="small muted">Snap or pick one or many. Valet reads the colors${AI.on && AI.images ? ' and Claude fills in the details' : ''}.</span></span>${icon('right')}<input type="file" accept="image/*" multiple id="add-photos" hidden></label>
+    <label class="li-btn" style="cursor:pointer">${icon('file')}<span class="grow"><strong>Invoices & receipts</strong><br><span class="small muted">PDF invoices, receipt photos or saved order emails. Valet finds every piece and keeps the invoice.</span></span>${icon('right')}<input type="file" multiple accept="${INVOICE_ACCEPT}" id="add-invoices" hidden></label>
     ${opt('new-item', 'edit', 'One piece by hand', 'Type it in. Takes 20 seconds.')}
     ${opt('paste-order', 'file', 'Paste an order email or receipt', 'Stitch Fix, Nordstrom, Gap, Old Navy or any store.')}
     ${IN_CLAUDE ? opt('gmail', 'mail', 'Find orders in Gmail', 'Searches order confirmations from 25+ clothing stores.') : ''}
     ${opt('csv', 'upload', 'Spreadsheet (CSV)', 'Bring a list you already keep. Columns are matched for you.')}
     ${opt('retailers', 'tag', 'Store-by-store guide', 'Where to find your purchase history at each retailer.')}
-  </div>`, onMount: (el, close) => { $('#add-photos', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) importPhotos(files); }; } });
+  </div>`, onMount: (el, close) => { $('#add-photos', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) importPhotos(files); };
+    $('#add-invoices', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) openInvoices(files); }; } });
 }
 async function importPhotos(files) {
   const el = openSheet({ title: `Adding ${plural(files.length, 'photo')}`, body: `<div class="row"><span class="spinner"></span><span id="ph-msg">Preparing photos…</span></div>` });
@@ -2522,11 +2614,12 @@ async function importPhotos(files) {
   if (cands.length) reviewSheet(cands, { title: 'Check your pieces', source: 'photo', onCancel: () => cands.forEach((c) => Store.deletePhoto(c.photo)) });
 }
 function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, note = '' } = {}) {
+  cands.forEach((c) => { if (c._dupe === undefined) { c._dupe = !!findDupe(c); if (c._dupe || c.unsure) c._skip = true; } });
   const rows = () => cands.map((c, k) => `<div class="rv" data-k="${k}"><input type="checkbox" class="check" ${c._skip ? '' : 'checked'} aria-label="Include"><div class="rv-p">${pieceHTML(c, { cls: 'sm' })}</div>
     <div class="rv-f"><input class="input full" data-f="name" value="${esc(c.name)}" placeholder="Name">${subSelectHTML('', c.cat, c.sub).replace('<select class="input" id="">', '<select class="input" data-f="sub">')}
       ${selectHTML('', Object.entries(COLORS).map(([k2, v]) => [k2, v.label]), c.colors[0]).replace('<select class="input" id="">', '<select class="input" data-f="color">')}
       <input class="input num" data-f="price" value="${c.price ?? ''}" placeholder="$" inputmode="decimal">
-      ${c.store || c.purchased || c.brand || c.size ? `<span class="xs muted full">${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4)].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
+      ${c.store || c.purchased || c.brand || c.size || c._dupe || c.unsure ? `<span class="xs muted full">${c._dupe ? '<b style="color:var(--warn)">Already in your closet</b> · ' : c.unsure ? '<b style="color:var(--warn)">Not sure this is clothing</b> · ' : ''}${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4), c.orderNo && 'Order ' + c.orderNo].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
   let done = false;
   openSheet({ title, wide: true, body: `${note ? `<div class="note">${icon('info')}<span>${esc(note)}</span></div>` : ''}<p class="small muted">${plural(cands.length, 'piece')} found. Fix anything that looks off, untick what you don’t want, then add.</p><div class="review">${rows()}</div>`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="rv-add">Add to closet</button>`,
@@ -2536,10 +2629,13 @@ function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, not
         const col = $('[data-f=color]', row).value; if (col !== c.colors[0]) c.colors = [col, ...c.colors.filter((x) => x !== col)].slice(0, 2); c.price = parseMoney($('[data-f=price]', row).value); c._skip = !$('.check', row).checked; $('.rv-p', row).innerHTML = pieceHTML(c, { cls: 'sm' }); };
       $$('.rv', el).forEach((row) => row.addEventListener('change', () => sync(row)));
       el.querySelector('[data-close2]').onclick = close;
-      $('#rv-add', el).onclick = () => {
+      $('#rv-add', el).onclick = async (ev) => {
         $$('.rv', el).forEach(sync); const keep = cands.filter((c) => !c._skip); done = true;
         cands.filter((c) => c._skip).forEach((c) => Store.deletePhoto(c.photo));
-        keep.forEach((c) => { const it = newItem(Object.assign({}, c, { id: undefined, source })); delete it._skip; delete it.colorGuessed; if (!it.name) it.name = `${COLORS[it.colors[0]]?.label || ''} ${it.sub.toLowerCase()}`.trim(); if (c.wearsN) it.priorWears = c.wearsN; delete it.wearsN; Store.put('items', it); });
+        const btn = ev.currentTarget; btn.disabled = true; const receipts = new Map();
+        for (const c of keep) if (c._file && !receipts.has(c._file)) { btn.innerHTML = '<span class="spinner"></span>Saving invoices…'; receipts.set(c._file, await Store.saveFile(c._file, c._file.name)); }
+        const TEMP = ['_skip', '_dupe', '_file', 'colorGuessed', 'wearsN', 'unsure'];
+        keep.forEach((c) => { const rc = c._file ? receipts.get(c._file) : null; const it = newItem(Object.assign({}, c, { id: undefined, source })); TEMP.forEach((k) => { it[k] = undefined; }); if (rc) it.receipt = rc; if (!it.name) it.name = `${COLORS[it.colors[0]]?.label || ''} ${it.sub.toLowerCase()}`.trim(); if (c.wearsN) it.priorWears = c.wearsN; Store.put('items', it); });
         close(); toast(`Added ${plural(keep.length, 'piece')} to your closet.`); afterClosetChange(); scheduleRender();
       };
     } });
@@ -2547,6 +2643,7 @@ function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, not
 function openPasteOrder(storePreset = '') {
   openSheet({ title: 'Paste an order', wide: true, body: `
     <p class="small muted">Open an order confirmation email or your order history page, select everything, copy, and paste it below. Valet finds each item, its price, size and color, and the order date.</p>
+    <button class="btn sm" data-act="invoices" style="align-self:flex-start">${icon('upload')}Have a PDF, photo or saved email? Upload it instead</button>
     <div class="grid2"><label class="field"><span>Store</span><input class="input" id="po-store" list="store-list2" value="${esc(storePreset)}" placeholder="Detected automatically"><datalist id="store-list2">${STORE_NAMES.map((s) => `<option value="${esc(s)}">`).join('')}</datalist></label>
       <label class="field"><span>Order date</span><input class="input" type="date" id="po-date" placeholder=""></label></div>
     <label class="field"><span>Order text</span><textarea class="input" id="po-text" style="min-height:220px" placeholder="Paste here"></textarea></label>
@@ -2590,7 +2687,7 @@ function openRetailers() {
   openSheet({ title: 'Bring in store purchases', wide: true, body: `
     <div class="note">${icon('info')}<span>None of these stores lets outside apps read your account, so there’s no one-tap login. These routes take about a minute per order${IN_CLAUDE ? ', and Gmail search can pull many orders at once' : ''}.</span></div>
     <div class="list">${RETAILERS.map((r) => `<div class="ret"><span class="mk">${esc(r.mark)}</span><div class="grow stack" style="gap:6px"><strong>${esc(r.name)}</strong><span class="small muted">${esc(r.how)}</span>
-      <div class="actions"><button class="btn sm" data-act="paste-order" data-store="${esc(r.k === 'any' || r.k === 'gapinc' ? '' : r.name)}">${icon('file')}Paste an order</button>${IN_CLAUDE && r.q ? `<button class="btn sm" data-act="gmail" data-q="${esc(r.q)}" data-name="${esc(r.name)}">${icon('mail')}Search Gmail</button>` : ''}${r.k === 'amazon' ? `<button class="btn sm" data-act="csv">${icon('upload')}Upload CSV</button>` : ''}</div></div></div>`).join('')}</div>`
+      <div class="actions"><button class="btn sm" data-act="invoices">${icon('upload')}Upload invoice</button><button class="btn sm" data-act="paste-order" data-store="${esc(r.k === 'any' || r.k === 'gapinc' ? '' : r.name)}">${icon('file')}Paste an order</button>${IN_CLAUDE && r.q ? `<button class="btn sm" data-act="gmail" data-q="${esc(r.q)}" data-name="${esc(r.name)}">${icon('mail')}Search Gmail</button>` : ''}${r.k === 'amazon' ? `<button class="btn sm" data-act="csv">${icon('upload')}Upload CSV</button>` : ''}</div></div></div>`).join('')}</div>`
   });
 }
 async function openGmail(q, name) {
@@ -2886,6 +2983,141 @@ function openTrip(id) {
   el.refresh();
 }
 
+/* ===== invoices.js ===== */
+/* ───────────── invoices & receipts → pieces ─────────────
+   PDF text comes from PDF.js; scanned PDFs and receipt photos go to Claude (inside Claude) or to
+   Tesseract OCR on the device (stand-alone). Libraries load only when the first file needs them. */
+const LIBS = {
+  pdf: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+  ocr: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
+};
+const INVOICE_ACCEPT = '.pdf,application/pdf,image/*,.heic,.eml,message/rfc822,.html,.htm,text/html,.txt,text/plain';
+const scriptLoads = {};
+function loadScript(src) {
+  if (!scriptLoads[src]) scriptLoads[src] = new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.async = true;
+    s.onload = res; s.onerror = () => { delete scriptLoads[src]; rej({ code: 'lib_unavailable', message: src }); };
+    (document.head || document.documentElement).appendChild(s);
+  });
+  return scriptLoads[src];
+}
+async function pdfLib() {
+  // Loading the worker as a plain script lets PDF.js run on the page itself, which works inside Claude too.
+  await loadScript(LIBS.pdf); await loadScript(LIBS.pdfWorker);
+  const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = LIBS.pdfWorker; return lib;
+}
+async function pdfExtract(file, maxPages = 15) {
+  const lib = await pdfLib();
+  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false, disableFontFace: true }).promise;
+  const pages = [];
+  for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n++) {
+    const page = await pdf.getPage(n); const tc = await page.getTextContent(); const rows = new Map();
+    for (const it of tc.items) {
+      if (!it.str || !it.str.trim()) continue;
+      const y = Math.round(it.transform[5] / 3); const x = it.transform[4];
+      const key = [...rows.keys()].find((k) => Math.abs(k - y) <= 1) ?? y;
+      if (!rows.has(key)) rows.set(key, []); rows.get(key).push({ x, s: it.str, w: it.width || 0, h: Math.abs(it.transform[0]) || 10 });
+    }
+    const lines = [...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, arr]) => {
+      arr.sort((a, b) => a.x - b.x); let out = ''; let end = null;
+      for (const t of arr) { if (end != null) { const gap = t.x - end; out += gap > t.h * 1.2 ? '   ' : gap > 0.8 ? ' ' : ''; } out += t.s; end = t.x + t.w; }
+      return out.trim();
+    });
+    pages.push(lines.join('\n'));
+  }
+  const render = async (limit = 4) => {
+    const blobs = [];
+    for (let n = 1; n <= Math.min(pdf.numPages, limit); n++) {
+      const page = await pdf.getPage(n); const vp = page.getViewport({ scale: Math.min(2, 1600 / page.getViewport({ scale: 1 }).width) });
+      const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: x, viewport: vp }).promise; blobs.push(await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86)));
+    }
+    return blobs;
+  };
+  return { text: pages.join('\n\n'), pages: pdf.numPages, render };
+}
+async function ocrImages(blobs, say) {
+  await loadScript(LIBS.ocr);
+  const w = await window.Tesseract.createWorker('eng', 1, { logger: (m) => { if (m.status && say) say(m.status === 'recognizing text' ? `Reading text… ${Math.round((m.progress || 0) * 100)}%` : `${cap(m.status)}…`); } });
+  let text = ''; try { for (const b of blobs) text += (await w.recognize(b)).data.text + '\n'; } finally { await w.terminate(); }
+  return text;
+}
+
+/* One file → candidate items. Throws {code, message} with viewer-facing copy. */
+async function readInvoice(file, { useAI, say = () => {} }) {
+  const nm = file.name || 'file'; const low = nm.toLowerCase(); const type = file.type || '';
+  let text = '', images = [], hint = `File named “${nm}”.`, emailDate = '';
+  if (type === 'application/pdf' || low.endsWith('.pdf')) {
+    say('Reading the PDF…');
+    let r; try { r = await pdfExtract(file); } catch (e) { throw { code: e?.code === 'lib_unavailable' ? 'offline' : 'bad_pdf', message: e?.code === 'lib_unavailable' ? 'The PDF reader couldn’t load. Check your connection and try again.' : 'This PDF couldn’t be opened. It may be password-protected or damaged.' }; }
+    text = r.text;
+    if (text.replace(/\s/g, '').length < 40) { say('No text layer, so reading the page images…'); images = await r.render(AI.on ? Math.min(4, AI.imgMax || 4) : 3); text = ''; }
+  } else if (type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/.test(low)) {
+    try { const img = await fileToImage(file); images = [await imageToBlob(img, 1800, 0.88)]; }
+    catch { throw { code: 'bad_image', message: 'This image couldn’t be opened here. Save it as JPEG or PNG and try again.' }; }
+  } else if (low.endsWith('.eml') || type === 'message/rfc822') {
+    const r = emlToText(await file.text()); text = r.text; emailDate = r.date; hint += ` Email from ${r.from}, subject “${r.subject}”, sent ${r.date}.`;
+  } else if (/\.html?$/.test(low) || type === 'text/html') text = htmlToText(await file.text());
+  else if (type.startsWith('text/') || low.endsWith('.txt') || !type) text = await file.text();
+  else throw { code: 'unsupported', message: 'Valet reads PDF, image, .eml, .html and .txt files.' };
+
+  const store = detectStore(`${text.slice(0, 4000)} ${hint}`); const date = detectDate(text) || emailDate;
+  let items = [], how = 'Valet’s reader';
+  if (text.trim()) {
+    if (useAI && AI.on) { say('Claude is reading it…'); try { items = normalizeAIItems(await AI.parseOrder(text, hint), store, date); how = 'Claude'; } catch { items = []; } }
+    if (!items.length) { items = parseOrderText(text, { store, date }); how = 'Valet’s reader'; }
+  } else if (images.length) {
+    if (AI.on && AI.images) { say('Claude is reading the image…'); items = normalizeAIItems(await AI.parseOrderImages(images, hint), store, date); how = 'Claude'; }
+    else if (!IN_CLAUDE) {
+      say('Reading the text in the image. The first time, the reader downloads (about 10 MB)…');
+      try { text = await ocrImages(images, say); } catch { throw { code: 'offline', message: 'The text reader couldn’t load. Check your connection and try again.' }; }
+      items = parseOrderText(text, { store: detectStore(text) || store, date: detectDate(text) || date }); how = 'on-device text reading';
+    } else throw { code: 'needs_ai', message: 'Photos and scanned invoices are read by Claude, which is turned off for this page. Upload a PDF with selectable text, or turn Claude on from the page’s permissions.' };
+  }
+  const orderNo = detectOrderNo(text);
+  items.forEach((x) => { if (orderNo && !x.orderNo) x.orderNo = orderNo; x._file = file; });
+  return { items, how };
+}
+
+function openInvoices(files) {
+  const el = openSheet({ title: 'Upload invoices', wide: true, body: `
+    <p class="small muted">PDF invoices, photos or screenshots of receipts, saved order emails (.eml) and saved order pages (.html). Valet finds each piece with its price, size, color, store and order date, and keeps the invoice with the piece.</p>
+    <label class="photo-drop" id="inv-drop">${icon('upload')}<strong>Choose invoices</strong><span class="small muted">or drop them here · PDF, JPG, PNG, EML, HTML, TXT · up to 20 at a time</span><input type="file" multiple accept="${INVOICE_ACCEPT}" id="inv-files" hidden></label>
+    ${AI.on ? `<div class="toggle" style="border:0"><div><strong>Read them with Claude</strong><div class="small muted">Best for unusual layouts and photos. Turn off to use Valet’s own reader for text files.</div></div><input type="checkbox" class="switch" id="inv-ai" checked></div>`
+      : IN_CLAUDE ? `<div class="note">${icon('info')}<span>PDFs with selectable text, emails and web pages work now. Photos and scanned PDFs need Claude features, which are off for this page.</span></div>`
+      : `<div class="note">${icon('info')}<span>Photos of paper receipts are read on this device. The first one downloads the text reader (about 10 MB). Nothing is uploaded anywhere.</span></div>`}
+    <div class="note">${icon('tag')}<span>Tip: on a store’s order page, use Print → Save as PDF, then upload the PDF here.</span></div>
+    <div id="inv-log" class="list"></div>` });
+  const run = async (list) => {
+    list = [...list].slice(0, 20); if (!list.length) return;
+    const useAI = AI.on && ($('#inv-ai', el)?.checked ?? true);
+    $('#inv-drop', el).hidden = true; const log = $('#inv-log', el); const all = []; let failed = 0;
+    for (const f of list) {
+      const row = document.createElement('div'); row.className = 'li'; row.innerHTML = `<span class="spinner"></span><span class="grow" style="min-width:0"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</strong><span class="small muted" data-st>Waiting…</span></span>`;
+      log.appendChild(row); const st = $('[data-st]', row); const say = (m) => (st.textContent = m);
+      try {
+        const r = await readInvoice(f, { useAI, say });
+        r.items.forEach((x) => { if (!all.some((y) => normName(y.name) === normName(x.name) && y.price === x.price && y.purchased === x.purchased)) all.push(x); });
+        row.firstElementChild.outerHTML = `<span style="color:var(--good)">${icon('check')}</span>`;
+        say(r.items.length ? `${plural(r.items.length, 'piece')} found${r.items[0].store ? ' · ' + r.items[0].store : ''}${r.items[0].purchased ? ' · ' + fmtShort(r.items[0].purchased) + ' ' + r.items[0].purchased.slice(0, 4) : ''} · read by ${r.how}` : 'No clothing with prices found in this file.');
+        if (!r.items.length) failed++;
+      } catch (e) {
+        failed++; row.firstElementChild.outerHTML = `<span style="color:var(--warn)">${icon('info')}</span>`;
+        say(e?.message && e.code ? e.message : AI.errCopy(e));
+      }
+    }
+    if (!all.length) { setSheet(el, { foot: `<button class="btn" data-more>${icon('upload')}Try other files</button><button class="btn primary" data-done>Done</button>` }); $('[data-done]', el).onclick = el.close; $('[data-more]', el).onclick = () => { el.close(); openInvoices(); }; return; }
+    if (!failed) { el.close(); reviewSheet(all.map((x) => newItem(x)), { title: 'Pieces from your invoices', source: 'invoice' }); return; }
+    setSheet(el, { foot: `<span class="grow small muted">${plural(failed, 'file')} had nothing to add.</span><button class="btn primary" data-review>Review ${plural(all.length, 'piece')}</button>` });
+    $('[data-review]', el).onclick = () => { el.close(); reviewSheet(all.map((x) => newItem(x)), { title: 'Pieces from your invoices', source: 'invoice' }); };
+  };
+  $('#inv-files', el).onchange = (e) => run(e.target.files);
+  const d = $('#inv-drop', el); d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); }; d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); run(e.dataTransfer.files); };
+  if (files?.length) run(files);
+}
+
 /* ===== interview.js ===== */
 /* ───────────── the style interview ───────────── */
 const FORMULA_ART = {
@@ -3005,6 +3237,7 @@ Object.assign(ACT, {
   search: () => { go('closet'); setTimeout(() => $('#closet-q')?.focus(), 80); },
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
+  invoices: () => { closeAllSheets(); openInvoices(); },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },

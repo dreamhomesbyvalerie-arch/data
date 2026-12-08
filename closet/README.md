@@ -14,6 +14,7 @@ Valet plans outfits from the clothes you already own. It reads the weather forec
 ## Getting pieces in
 
 - Photos, one or many. Valet detects the main color.
+- Invoices and receipts: PDF invoices, photos or screenshots of receipts, scanned PDFs, saved order emails (.eml) and saved order pages (.html). Valet finds each piece with its price, size, color, store, order date and order number, flags pieces already in your closet, and keeps the invoice attached to the piece. PDF text is read with PDF.js; photos and scanned PDFs are read by Claude inside Claude, or by Tesseract text recognition on the device in the stand-alone app (downloaded once, about 10 MB).
 - Paste an order confirmation email or order page (Stitch Fix, Nordstrom, Gap, Old Navy, Banana Republic, Athleta, Amazon or any store).
 - CSV spreadsheet with forgiving column matching.
 - Inside Claude: search Gmail for order emails from 25+ clothing stores, and let Claude tag photos.

@@ -151,6 +151,18 @@ const Store = {
     const b = await this.idbReq('photos', 'readonly', (s) => s.get(k)).catch(() => null);
     if (b) { this.photoCache.set(k, URL.createObjectURL(b)); $$(`img[data-pk="${k}"]`).forEach((im) => { im.src = this.photoCache.get(k); im.hidden = false; im.nextElementSibling?.remove?.(); }); }
   },
+  /* invoices and receipts kept with pieces: {a,u} asset · {k} IndexedDB blob; n = file name */
+  async saveFile(blob, name) {
+    if (!blob || blob.size > 15e6) return null;
+    if (this.mode === 'cloud' && this.assets) { try { const r = await this.assets.upload(blob); return { a: r.id, u: r.url, n: name, t: blob.type }; } catch { return null; } }
+    if (this.mode === 'local' && this.idb) { try { const k = uid('f'); await this.idbReq('photos', 'readwrite', (s) => s.put(blob, k)); return { k, n: name, t: blob.type }; } catch { return null; } }
+    return null;
+  },
+  async fileURL(ref) {
+    if (!ref) return null; if (ref.u) return ref.u; if (ref.a) return '/_blob/' + ref.a;
+    if (ref.k && this.idb) { const b = await this.idbReq('photos', 'readonly', (s) => s.get(ref.k)).catch(() => null); return b ? URL.createObjectURL(b) : null; }
+    return null;
+  },
   async deletePhoto(ref) {
     if (!ref) return;
     if (ref.k && this.idb) this.idbReq('photos', 'readwrite', (s) => s.delete(ref.k)).catch(() => {});

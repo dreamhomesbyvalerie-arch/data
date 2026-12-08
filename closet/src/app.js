@@ -5,6 +5,7 @@ Object.assign(ACT, {
   search: () => { go('closet'); setTimeout(() => $('#closet-q')?.focus(), 80); },
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
+  invoices: () => { closeAllSheets(); openInvoices(); },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },

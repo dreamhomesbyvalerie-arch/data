@@ -36,7 +36,8 @@ function openItemSheet(id, preset = {}) {
     <div class="grid2"><label class="field"><span>Status</span>${selectHTML('ie-status', Object.entries(STATUSES), it.status || 'active')}</label>
       <label class="field"><span>Wears before Valet</span><input class="input num" id="ie-prior" inputmode="numeric" value="${it.priorWears || ''}" placeholder="0"></label></div>
     <label class="field"><span>Notes</span><textarea class="input" id="ie-notes" style="min-height:70px" placeholder="Care, fit, tailoring, who gave it to you…">${esc(it.notes)}</textarea></label>
-    ${existing ? `<div class="card flat stack"><div class="row between"><strong>Wear log</strong><div class="row"><input class="input" type="date" id="ie-wdate" value="${today()}" style="width:150px;min-height:34px"><button class="btn sm primary" id="ie-logwear">${icon('check')}Log wear</button></div></div>
+    <div class="grid2"><label class="field"><span>Order / invoice #</span><input class="input" id="ie-order" value="${esc(it.orderNo || '')}"></label>${it.receipt ? `<div class="field"><span>Invoice</span><button class="btn" id="ie-receipt" style="justify-content:flex-start;min-width:0">${icon('file')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.receipt.n || 'View invoice')}</span></button></div>` : ''}</div>
+    ${existing ? `<div class="card flat stack"><div class="row between wrap"><strong>Wear log</strong><div class="row"><input class="input" type="date" id="ie-wdate" value="${today()}" style="width:150px;min-height:34px"><button class="btn sm primary" id="ie-logwear">${icon('check')}Log wear</button></div></div>
       ${(it.wears || []).length ? `<div class="wear-dots">${[...it.wears].reverse().slice(0, 40).map((d) => `<button class="chip" data-wd="${d}" title="Remove this wear">${fmtShort(d)}${d.slice(0, 4) !== today().slice(0, 4) ? ' ' + d.slice(0, 4) : ''} ×</button>`).join('')}</div>` : '<p class="small muted">Not worn yet.</p>'}</div>
       <button class="btn" id="ie-style">${icon('sparkles')}Style this piece</button><div id="ie-looks" class="looks-grid"></div>` : ''}`;
   };
@@ -48,7 +49,7 @@ function openItemSheet(id, preset = {}) {
       it.pattern = $('#ie-pattern', el).value; it.material = $('#ie-mat', el).value; it.warmth = +$('#ie-warm', el).value; it.formality = +$('#ie-form', el).value;
       it.seasons = pressedVals($('#ie-seasons', el)); it.occasions = pressedVals($('#ie-occ', el)); it.brand = $('#ie-brand', el).value.trim(); it.store = $('#ie-store', el).value.trim();
       it.price = parseMoney($('#ie-price', el).value); it.purchased = $('#ie-date', el).value; it.size = $('#ie-size', el).value.trim(); it.status = $('#ie-status', el).value;
-      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0;
+      it.notes = $('#ie-notes', el).value; it.priorWears = parseInt($('#ie-prior', el).value) || 0; it.orderNo = $('#ie-order', el).value.trim();
     };
     const redrawPiece = () => { read(); $('#ie-piece', el).innerHTML = pieceHTML(it, { cls: 'tall' }); };
     const bind = () => {
@@ -63,6 +64,10 @@ function openItemSheet(id, preset = {}) {
         catch { toast('That photo couldn’t be opened. Try a JPEG or PNG.'); return; }
         setSheet(el, { body: body() }); bind();
       };
+      $('#ie-receipt', el)?.addEventListener('click', async () => {
+        const url = await Store.fileURL(it.receipt); if (!url) { toast('That invoice isn’t saved on this device.'); return; }
+        const a = document.createElement('a'); a.href = new URL(url, location.href).href; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+      });
       $('#ie-nophoto', el)?.addEventListener('click', () => { read(); Store.deletePhoto(it.photo); it.photo = null; setSheet(el, { body: body() }); bind(); });
       $('#ie-ai', el)?.addEventListener('click', async (e) => {
         const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner"></span>Reading…';
@@ -105,12 +110,14 @@ function openAddSheet() {
   const opt = (act, ic, t, d, extra = '') => `<button class="li-btn" data-act="${act}">${icon(ic)}<span class="grow"><strong>${t}</strong><br><span class="small muted">${d}</span></span>${extra}${icon('right')}</button>`;
   openSheet({ title: 'Add to your closet', body: `<div class="list">
     <label class="li-btn" style="cursor:pointer">${icon('camera')}<span class="grow"><strong>Photos</strong><br><span class="small muted">Snap or pick one or many. Valet reads the colors${AI.on && AI.images ? ' and Claude fills in the details' : ''}.</span></span>${icon('right')}<input type="file" accept="image/*" multiple id="add-photos" hidden></label>
+    <label class="li-btn" style="cursor:pointer">${icon('file')}<span class="grow"><strong>Invoices & receipts</strong><br><span class="small muted">PDF invoices, receipt photos or saved order emails. Valet finds every piece and keeps the invoice.</span></span>${icon('right')}<input type="file" multiple accept="${INVOICE_ACCEPT}" id="add-invoices" hidden></label>
     ${opt('new-item', 'edit', 'One piece by hand', 'Type it in. Takes 20 seconds.')}
     ${opt('paste-order', 'file', 'Paste an order email or receipt', 'Stitch Fix, Nordstrom, Gap, Old Navy or any store.')}
     ${IN_CLAUDE ? opt('gmail', 'mail', 'Find orders in Gmail', 'Searches order confirmations from 25+ clothing stores.') : ''}
     ${opt('csv', 'upload', 'Spreadsheet (CSV)', 'Bring a list you already keep. Columns are matched for you.')}
     ${opt('retailers', 'tag', 'Store-by-store guide', 'Where to find your purchase history at each retailer.')}
-  </div>`, onMount: (el, close) => { $('#add-photos', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) importPhotos(files); }; } });
+  </div>`, onMount: (el, close) => { $('#add-photos', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) importPhotos(files); };
+    $('#add-invoices', el).onchange = (e) => { const files = [...e.target.files]; close(); if (files.length) openInvoices(files); }; } });
 }
 async function importPhotos(files) {
   const el = openSheet({ title: `Adding ${plural(files.length, 'photo')}`, body: `<div class="row"><span class="spinner"></span><span id="ph-msg">Preparing photos…</span></div>` });
@@ -129,11 +136,12 @@ async function importPhotos(files) {
   if (cands.length) reviewSheet(cands, { title: 'Check your pieces', source: 'photo', onCancel: () => cands.forEach((c) => Store.deletePhoto(c.photo)) });
 }
 function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, note = '' } = {}) {
+  cands.forEach((c) => { if (c._dupe === undefined) { c._dupe = !!findDupe(c); if (c._dupe || c.unsure) c._skip = true; } });
   const rows = () => cands.map((c, k) => `<div class="rv" data-k="${k}"><input type="checkbox" class="check" ${c._skip ? '' : 'checked'} aria-label="Include"><div class="rv-p">${pieceHTML(c, { cls: 'sm' })}</div>
     <div class="rv-f"><input class="input full" data-f="name" value="${esc(c.name)}" placeholder="Name">${subSelectHTML('', c.cat, c.sub).replace('<select class="input" id="">', '<select class="input" data-f="sub">')}
       ${selectHTML('', Object.entries(COLORS).map(([k2, v]) => [k2, v.label]), c.colors[0]).replace('<select class="input" id="">', '<select class="input" data-f="color">')}
       <input class="input num" data-f="price" value="${c.price ?? ''}" placeholder="$" inputmode="decimal">
-      ${c.store || c.purchased || c.brand || c.size ? `<span class="xs muted full">${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4)].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
+      ${c.store || c.purchased || c.brand || c.size || c._dupe || c.unsure ? `<span class="xs muted full">${c._dupe ? '<b style="color:var(--warn)">Already in your closet</b> · ' : c.unsure ? '<b style="color:var(--warn)">Not sure this is clothing</b> · ' : ''}${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4), c.orderNo && 'Order ' + c.orderNo].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
   let done = false;
   openSheet({ title, wide: true, body: `${note ? `<div class="note">${icon('info')}<span>${esc(note)}</span></div>` : ''}<p class="small muted">${plural(cands.length, 'piece')} found. Fix anything that looks off, untick what you don’t want, then add.</p><div class="review">${rows()}</div>`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="rv-add">Add to closet</button>`,
@@ -143,10 +151,13 @@ function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, not
         const col = $('[data-f=color]', row).value; if (col !== c.colors[0]) c.colors = [col, ...c.colors.filter((x) => x !== col)].slice(0, 2); c.price = parseMoney($('[data-f=price]', row).value); c._skip = !$('.check', row).checked; $('.rv-p', row).innerHTML = pieceHTML(c, { cls: 'sm' }); };
       $$('.rv', el).forEach((row) => row.addEventListener('change', () => sync(row)));
       el.querySelector('[data-close2]').onclick = close;
-      $('#rv-add', el).onclick = () => {
+      $('#rv-add', el).onclick = async (ev) => {
         $$('.rv', el).forEach(sync); const keep = cands.filter((c) => !c._skip); done = true;
         cands.filter((c) => c._skip).forEach((c) => Store.deletePhoto(c.photo));
-        keep.forEach((c) => { const it = newItem(Object.assign({}, c, { id: undefined, source })); delete it._skip; delete it.colorGuessed; if (!it.name) it.name = `${COLORS[it.colors[0]]?.label || ''} ${it.sub.toLowerCase()}`.trim(); if (c.wearsN) it.priorWears = c.wearsN; delete it.wearsN; Store.put('items', it); });
+        const btn = ev.currentTarget; btn.disabled = true; const receipts = new Map();
+        for (const c of keep) if (c._file && !receipts.has(c._file)) { btn.innerHTML = '<span class="spinner"></span>Saving invoices…'; receipts.set(c._file, await Store.saveFile(c._file, c._file.name)); }
+        const TEMP = ['_skip', '_dupe', '_file', 'colorGuessed', 'wearsN', 'unsure'];
+        keep.forEach((c) => { const rc = c._file ? receipts.get(c._file) : null; const it = newItem(Object.assign({}, c, { id: undefined, source })); TEMP.forEach((k) => { it[k] = undefined; }); if (rc) it.receipt = rc; if (!it.name) it.name = `${COLORS[it.colors[0]]?.label || ''} ${it.sub.toLowerCase()}`.trim(); if (c.wearsN) it.priorWears = c.wearsN; Store.put('items', it); });
         close(); toast(`Added ${plural(keep.length, 'piece')} to your closet.`); afterClosetChange(); scheduleRender();
       };
     } });
@@ -154,6 +165,7 @@ function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, not
 function openPasteOrder(storePreset = '') {
   openSheet({ title: 'Paste an order', wide: true, body: `
     <p class="small muted">Open an order confirmation email or your order history page, select everything, copy, and paste it below. Valet finds each item, its price, size and color, and the order date.</p>
+    <button class="btn sm" data-act="invoices" style="align-self:flex-start">${icon('upload')}Have a PDF, photo or saved email? Upload it instead</button>
     <div class="grid2"><label class="field"><span>Store</span><input class="input" id="po-store" list="store-list2" value="${esc(storePreset)}" placeholder="Detected automatically"><datalist id="store-list2">${STORE_NAMES.map((s) => `<option value="${esc(s)}">`).join('')}</datalist></label>
       <label class="field"><span>Order date</span><input class="input" type="date" id="po-date" placeholder=""></label></div>
     <label class="field"><span>Order text</span><textarea class="input" id="po-text" style="min-height:220px" placeholder="Paste here"></textarea></label>
@@ -197,7 +209,7 @@ function openRetailers() {
   openSheet({ title: 'Bring in store purchases', wide: true, body: `
     <div class="note">${icon('info')}<span>None of these stores lets outside apps read your account, so there’s no one-tap login. These routes take about a minute per order${IN_CLAUDE ? ', and Gmail search can pull many orders at once' : ''}.</span></div>
     <div class="list">${RETAILERS.map((r) => `<div class="ret"><span class="mk">${esc(r.mark)}</span><div class="grow stack" style="gap:6px"><strong>${esc(r.name)}</strong><span class="small muted">${esc(r.how)}</span>
-      <div class="actions"><button class="btn sm" data-act="paste-order" data-store="${esc(r.k === 'any' || r.k === 'gapinc' ? '' : r.name)}">${icon('file')}Paste an order</button>${IN_CLAUDE && r.q ? `<button class="btn sm" data-act="gmail" data-q="${esc(r.q)}" data-name="${esc(r.name)}">${icon('mail')}Search Gmail</button>` : ''}${r.k === 'amazon' ? `<button class="btn sm" data-act="csv">${icon('upload')}Upload CSV</button>` : ''}</div></div></div>`).join('')}</div>`
+      <div class="actions"><button class="btn sm" data-act="invoices">${icon('upload')}Upload invoice</button><button class="btn sm" data-act="paste-order" data-store="${esc(r.k === 'any' || r.k === 'gapinc' ? '' : r.name)}">${icon('file')}Paste an order</button>${IN_CLAUDE && r.q ? `<button class="btn sm" data-act="gmail" data-q="${esc(r.q)}" data-name="${esc(r.name)}">${icon('mail')}Search Gmail</button>` : ''}${r.k === 'amazon' ? `<button class="btn sm" data-act="csv">${icon('upload')}Upload CSV</button>` : ''}</div></div></div>`).join('')}</div>`
   });
 }
 async function openGmail(q, name) {

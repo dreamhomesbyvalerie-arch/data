@@ -18,7 +18,7 @@ function viewWelcome() {
       <p class="muted" style="font-size:16px;max-width:46ch">Valet learns your style, reads the forecast and your calendar, and lays out a week of outfits from the clothes you already own. Every Sunday it plans the next one.</p>
       <div class="steps">
         <div class="step"><b>1</b><div><strong>Tell Valet your style.</strong> <span class="muted">A three-minute interview about your go-to looks and your week.</span></div></div>
-        <div class="step"><b>2</b><div><strong>Bring in your pieces.</strong> <span class="muted">Photos, order emails from Stitch Fix, Nordstrom, Gap or Old Navy, or a spreadsheet.</span></div></div>
+        <div class="step"><b>2</b><div><strong>Bring in your pieces.</strong> <span class="muted">Photos, invoices and order emails from Stitch Fix, Nordstrom, Gap or Old Navy, or a spreadsheet.</span></div></div>
         <div class="step"><b>3</b><div><strong>Wear, tap, learn.</strong> <span class="muted">Log what you wore and see cost per wear, favorites and forgotten pieces.</span></div></div>
       </div>
       <div class="actions"><button class="btn primary" data-act="interview">${icon('sparkles')}Start the style interview</button><button class="btn" data-act="add">${icon('plus')}Add pieces first</button></div>
@@ -286,8 +286,8 @@ function viewProfile() {
   </div>
   <div class="card stack">
     <h3 class="section-title">Stores & imports</h3>
-    <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your order emails and order pages.</p>
-    <div class="actions"><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
+    <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your invoices, order emails and order pages.</p>
+    <div class="actions"><button class="btn primary" data-act="invoices">${icon('upload')}Upload invoices</button><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
   </div>
   <div class="card stack">
     <h3 class="section-title">Your data</h3>

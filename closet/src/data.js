@@ -135,7 +135,7 @@ const RETAILERS = [
   { k: 'stitchfix', name: 'Stitch Fix', mark: 'SF', q: 'stitchfix.com',
     how: 'In the Stitch Fix app or site, open your account’s order history and open a Fix. Select the item list (brand, name, price), copy, and paste it here. Fix checkout emails work too.' },
   { k: 'nordstrom', name: 'Nordstrom', mark: 'N', q: 'nordstrom.com',
-    how: 'Sign in at nordstrom.com and open Purchases. Open an order, copy the page text, and paste it here. Order and shipping emails work too.' },
+    how: 'Sign in at nordstrom.com and open Purchases. Open an order and save it as a PDF (Print, then Save as PDF) to upload, or copy the page text and paste it. Order emails work too.' },
   { k: 'gapinc', name: 'Gap · Old Navy · Banana Republic · Athleta', mark: 'G', q: 'gap.com OR oldnavy.com OR bananarepublic.com OR athleta.com',
     how: 'These four brands share one account. Sign in to any of them and open Order History; orders from all four show up together. Copy an order and paste it here.' },
   { k: 'amazon', name: 'Amazon', mark: 'a', q: 'amazon.com',

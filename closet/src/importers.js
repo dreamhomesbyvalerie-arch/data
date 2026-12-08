@@ -27,7 +27,15 @@ const SUB_HINTS = [
   [/watch/i, 'accessory', 'Watch'], [/\bring\b/i, 'accessory', 'Ring'], [/scarf|wrap\b|pashmina/i, 'accessory', 'Scarf'], [/belt/i, 'accessory', 'Belt'],
   [/\bhat\b|beanie|cap\b|fedora|beret/i, 'accessory', 'Hat'], [/sunglass/i, 'accessory', 'Sunglasses'], [/claw clip|scrunchie|headband|hair/i, 'accessory', 'Hair accessory'],
 ];
-function inferCategory(text) { for (const [re, cat, sub] of SUB_HINTS) if (re.test(text)) return { cat, sub }; return { cat: 'top', sub: 'Tee' }; }
+function inferCategory(text) { for (const [re, cat, sub] of SUB_HINTS) if (re.test(text)) return { cat, sub, sure: true }; return { cat: 'top', sub: 'Tee', sure: false }; }
+const NON_APPAREL = /\b(candle|diffuser|mug|tumbler|lotion|perfume|fragrance|eau de|cologne|serum|shampoo|conditioner|makeup|lipstick|mascara|skincare|moisturi[sz]er|cleanser|nail polish|gift card|gift wrap|gift box|blanket|throw|pillow|towel|sheet set|duvet|frame|vase|book|toy|puzzle|charger|phone case|water bottle|razor|home fragrance)\b/i;
+// receipt shorthand → words, and SHOUTING → Title Case
+const ABBREV = { JKT: 'Jacket', JCKT: 'Jacket', SWTR: 'Sweater', SWT: 'Sweater', PNT: 'Pant', PNTS: 'Pants', SHRT: 'Shirt', DRS: 'Dress', SKRT: 'Skirt', CRDGN: 'Cardigan', CARDI: 'Cardigan', TNK: 'Tank', BLS: 'Blouse', LS: 'Long-sleeve', SS: 'Short-sleeve', CRW: 'Crew', NK: 'Neck', BTN: 'Button', DNM: 'Denim', BLK: 'Black', WHT: 'White', NVY: 'Navy', GRY: 'Grey', HTHR: 'Heather', WMNS: "Women's", W: "Women's" };
+function tidyName(n) {
+  let s = String(n).replace(/\s+/g, ' ').trim();
+  if (s === s.toUpperCase() && /[A-Z]{3}/.test(s)) s = s.split(' ').map((w) => ABBREV[w.replace(/[^A-Z]/g, '')] || (w.length <= 2 && /\d/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
+  return s.slice(0, 80);
+}
 
 const COLOR_WORDS = [
   [/\b(black|onyx|jet|noir)\b/i, 'black'], [/\b(charcoal|graphite|heather charcoal)\b/i, 'charcoal'], [/\b(gr[ae]y|heather|slate|silver gr)/i, 'grey'],
@@ -75,42 +83,101 @@ function detectDate(text) {
 /* Order email / order page text → candidate items.
    Works line by line: every product price anchors an item; the name is the nearest
    meaningful line above it, with Color / Size lines picked up in between. */
-const SKIP_LINE = /^(sub ?total|total|tax|estimated|shipping|delivery|discount|savings|promo|you saved|order (total|summary|number|#)|item ?#|style ?#|sku|qty|quantity|price|payment|visa|mastercard|amex|card ending|gift card|rewards|points|balance|ship(ping)? to|bill(ing)? to|return|track|view|questions|need help|thank you|hi |hello|dear|free shipping|merchandise|original price|now\b|was\b|sale price|final sale|in stock|arrives|est\.? delivery|styling fee|credit|applied|keep|kept|returned|send back|checkout)/i;
+const SKIP_LINE = /^(sub ?total|total|tax|estimated|shipping|delivery|discount|savings|promo|you saved|order (total|summary|number|#|date)|item ?#|style ?#|sku|qty|quantity|price|payment|visa|mastercard|amex|discover|card ending|gift card|rewards|points|balance|ship(ping)? to|bill(ing)? to|sold to|return|track|view|questions|need help|thank you|hi |hello|dear|free shipping|merchandise|original price|now\b|was\b|sale price|final sale|in stock|arrives|est\.? delivery|styling fee|credit|applied|returned|send back|checkout|amount|invoice|page \d|cash|change due|tender|auth)/i;
+const MONEY_WORDS = /\b(sub ?total|total|tax|shipping|handling|discount|savings|you saved|fee|credit|refund|balance|paid|amount due|gift card|promo|coupon|reward|tender|change due|cash|visa|mastercard|amex)\b/i;
+const COLOR_ATTR = /colou?r\s*[:\-]\s*([A-Za-z][\w /&'-]{1,24}?)(?=\s{2,}|\s+size\b|\s+qty\b|\s*\$|$)/i;
+const SIZE_ATTR = /\bsize\s*[:\-]?\s*([A-Z0-9][\w./-]{0,7})(?=\s|$)/i;
+const PRICE_DOLLAR =/(?:\$|USD\s?)\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/g;
+const PRICE_BARE = /(?:^|\s)(\d{1,4}(?:,\d{3})*\.\d{2})(?=\s*[A-Z]?\s*$|\s{2,}|\s+\d)/g;
+function detectOrderNo(text) {
+  const m = String(text).match(/\b(?:order|invoice|confirmation|receipt|transaction|fix)\s*(?:#|no\.?|number|id)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,24})\b/i);
+  return m && /\d/.test(m[1]) ? m[1] : '';
+}
+/* Order email / invoice / order page text → candidate items.
+   Every product price anchors an item. A table row ("Name   Size M   1   $59.00   $59.00") gives the name
+   from its longest text cell; otherwise the name is the nearest meaningful line above the price. */
 function parseOrderText(text, defaults = {}) {
-  const store = defaults.store || detectStore(text); const date = defaults.date || detectDate(text) || today();
-  const lines = text.replace(/ /g, ' ').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const store = defaults.store || detectStore(text); const date = defaults.date || detectDate(text) || today(); const orderNo = detectOrderNo(text);
+  const lines = text.replace(/ /g, ' ').replace(/\r/g, '').split('\n').map((l) => l.replace(/[ \t]+$/, '')).filter((l) => l.trim());
+  const priceRe = /\$|USD\s?\d/.test(text) ? PRICE_DOLLAR : PRICE_BARE;
   const items = []; let lastPriceIdx = -1;
+  const cleanCell = (c) => c.replace(/colou?r\s*[:\-].*$/i, '').replace(/\bsize\s*[:\-]?\s*\S+.*$/i, '').replace(/\b(qty|quantity)\s*[:\-]?\s*\d+\b/ig, '')
+    .replace(/^(kept|keep|item|style|sku|product)\s*[:#]?\s*/i, '').replace(/^\d{5,}\s+/, '').replace(/^\d{1,2}\s*x\s+/i, '').replace(/\s+x\s*\d+$/i, '').replace(/\s+\d{1,2}$/, '').replace(/[|•·]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   for (let i = 0; i < lines.length; i++) {
-    const L = lines[i];
-    const pm = L.match(/\$\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/); if (!pm) continue;
-    if (SKIP_LINE.test(L) || /total|tax|shipping|discount|savings|you saved|fee|credit/i.test(L)) { lastPriceIdx = i; continue; }
-    const price = parseMoney(pm[1]);
-    if (price == null || price <= 0) continue;
-    let name = '', color = '', size = '', brand = '';
-    const inline = L.replace(pm[0], '').replace(/\s{2,}/g, ' ').replace(/[–—-]\s*$/, '').trim();
-    if (inline.length > 3 && /[a-z]{3}/i.test(inline) && !SKIP_LINE.test(inline) && !/^(qty|price|each|ea\.?|x\s?\d)/i.test(inline)) name = inline;
-    for (let j = i - 1; j > lastPriceIdx && j >= i - 6; j--) {
-      const P = lines[j];
-      const cm = P.match(/^colou?r\s*[:\-]?\s*(.+)$/i); if (cm) { color = color || cm[1]; continue; }
-      const sm = P.match(/^size\s*[:\-]?\s*(.+)$/i); if (sm) { size = size || sm[1]; continue; }
+    const raw = lines[i]; const L = raw.trim();
+    const prices = [...raw.matchAll(new RegExp(priceRe.source, 'g'))].map((m) => parseMoney(m[1])).filter((v) => v > 0);
+    if (!prices.length) continue;
+    if (SKIP_LINE.test(L) || MONEY_WORDS.test(L) || /^-|\(\$/.test(L)) { lastPriceIdx = i; continue; }
+    const price = Math.min(...prices);
+    let color = (raw.match(/colou?r\s*[:\-]\s*([A-Za-z][\w /&'-]{1,24}?)(?=\s{2,}|\s+size\b|\s+qty\b|\s*\$|$)/i) || [])[1] || '';
+    let size = (raw.match(/\bsize\s*[:\-]?\s*([A-Z0-9][\w./-]{0,7})(?=\s|$)/i) || [])[1] || '';
+    let brand = '';
+    const cells = raw.replace(new RegExp(priceRe.source, 'g'), '   ').split(/\s{3,}|\t/).map(cleanCell)
+      .filter((c) => /[a-z]{3}/i.test(c) && !SKIP_LINE.test(c) && !/^(each|ea\.?|price|total|item|description|unit)$/i.test(c));
+    let name = cells.sort((a, b) => b.length - a.length)[0] || '';
+    // a table row names itself; its color/size sit on the same line or just below, never above
+    if (!name) for (let j = i - 1; j > lastPriceIdx && j >= i - 6; j--) {
+      const P = lines[j].trim();
+      if (/^(colou?r|size)\b/i.test(P)) {
+        if (name) break; // attributes above the name belong to the previous piece
+        const cm = P.match(COLOR_ATTR); if (cm && !color) color = cm[1]; const sm = P.match(SIZE_ATTR); if (sm && !size) size = sm[1]; continue;
+      }
       if (/^(qty|quantity|item|style|sku|#|\d+$|ea|each|price|sale|final|was|now|in stock|ships|arrives)/i.test(P) || SKIP_LINE.test(P)) continue;
-      if (/\$\d/.test(P)) continue;
-      if (!name && /[a-z]{3}/i.test(P) && P.length <= 90) { name = P; continue; }
+      if (/\$\d|\d\.\d{2}\b/.test(P)) continue;
+      const pc = cleanCell(P);
+      if (!name && /[a-z]{3}/i.test(pc) && pc.length <= 90) { name = pc; continue; }
       if (name && !brand && P.length <= 40 && /^[A-Z0-9&'.\s-]+$|^[A-Z][\w'.-]*(\s(&|[A-Z][\w&'.-]*)){0,4}$/.test(P)) { brand = P; break; }
     }
     for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
-      const P = lines[j]; const cm = P.match(/^colou?r\s*[:\-]?\s*(.+)$/i); if (cm && !color) color = cm[1]; const sm = P.match(/^size\s*[:\-]?\s*(.+)$/i); if (sm && !size) size = sm[1];
+      const P = lines[j].trim(); if (!/^(colou?r|size)\b/i.test(P)) break; // only this piece's own attribute lines
+      const cm = P.match(COLOR_ATTR); if (cm && !color) color = cm[1]; const sm = P.match(SIZE_ATTR); if (sm && !size) size = sm[1];
     }
     lastPriceIdx = i;
-    if (!name || name.length < 3) continue;
+    if (!name || name.length < 3 || NON_APPAREL.test(name)) continue;
+    name = tidyName(name);
     if (items.some((x) => x.name === name && x.price === price)) continue;
-    const text2 = `${name} ${color}`; const { cat, sub } = inferCategory(name);
-    const [w, f] = subDefaults(sub);
-    items.push({ name: name.replace(/\s+/g, ' ').slice(0, 80), brand: brand && brand.toLowerCase() !== store.toLowerCase() ? brand : '', store, price, purchased: date,
-      size: size.slice(0, 20), colors: inferColors(text2).length ? inferColors(text2) : ['black'], colorGuessed: !inferColors(text2).length,
+    const text2 = `${name} ${color}`; const { cat, sub, sure } = inferCategory(name);
+    const [w, f] = subDefaults(sub); const cols = inferColors(text2);
+    items.push({ name, brand: brand && brand.toLowerCase() !== store.toLowerCase() ? brand : '', store, price, purchased: date, orderNo, unsure: !sure,
+      size: String(size).trim().slice(0, 20), colors: cols.length ? cols : ['black'], colorGuessed: !cols.length,
       pattern: inferPattern(text2), material: inferMaterial(name), cat, sub, warmth: w, formality: f });
   }
   return items;
+}
+const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function findDupe(c) { const n = normName(c.name); return n ? itemsArr().find((i) => normName(i.name) === n && (!c.price || !i.price || Math.abs(i.price - c.price) < 0.01)) : null; }
+
+/* saved emails and web pages → plain text that keeps table rows on one line */
+function htmlToText(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'); doc.querySelectorAll('script,style,head,noscript,template').forEach((n) => n.remove());
+  const BLOCK = /^(P|DIV|TR|LI|H[1-6]|TABLE|SECTION|ARTICLE|HEADER|FOOTER|UL|OL|DL|DT|DD|TBODY|THEAD|TFOOT|BLOCKQUOTE|CENTER|ADDRESS)$/;
+  let out = '';
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; } if (n.nodeType !== 1) return;
+    const t = n.tagName; if (t === 'BR') { out += '\n'; return; }
+    for (const c of n.childNodes) walk(c);
+    if (t === 'TD' || t === 'TH') out += '   '; else if (BLOCK.test(t)) out += '\n';
+  };
+  walk(doc.body || doc.documentElement);
+  return out.split('\n').map((l) => l.replace(/ {3,}/g, '   ').trim()).filter(Boolean).join('\n');
+}
+function emlToText(raw) {
+  const split = (block) => { const k = block.search(/\r?\n\r?\n/); return k < 0 ? [block, ''] : [block.slice(0, k).replace(/\r?\n[ \t]+/g, ' '), block.slice(k).replace(/^\r?\n\r?\n/, '')]; };
+  const [head] = split(raw); const hv = (h, k) => (h.match(new RegExp(`^${k}:\\s*(.*)$`, 'mi')) || [])[1] || '';
+  const decodeWords = (s) => s.replace(/=\?([\w-]+)\?([QB])\?([^?]*)\?=/gi, (m, cs, enc, txt) => { try { const bytes = enc.toUpperCase() === 'B' ? Uint8Array.from(atob(txt), (c) => c.charCodeAt(0)) : qpBytes(txt.replace(/_/g, ' ')); return new TextDecoder(cs).decode(bytes); } catch { return txt; } });
+  const qpBytes = (s) => { const out = []; for (let i = 0; i < s.length; i++) { if (s[i] === '=' && /[0-9A-F]{2}/i.test(s.substr(i + 1, 2))) { out.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else out.push(s.charCodeAt(i) & 255); } return new Uint8Array(out); };
+  const decode = (body, enc, cs) => { try { if (enc === 'base64') return new TextDecoder(cs).decode(Uint8Array.from(atob(body.replace(/\s+/g, '')), (c) => c.charCodeAt(0))); if (enc === 'quoted-printable') return new TextDecoder(cs).decode(qpBytes(body.replace(/=\r?\n/g, ''))); } catch { /* keep raw */ } return body; };
+  const parts = [];
+  const walk = (block, depth = 0) => {
+    const [h, body] = split(block); const ct = (hv(h, 'Content-Type').split(';')[0] || 'text/plain').trim().toLowerCase();
+    const enc = hv(h, 'Content-Transfer-Encoding').trim().toLowerCase(); const cs = (h.match(/charset="?([\w-]+)/i) || [])[1] || 'utf-8';
+    if (ct.startsWith('multipart/') && depth < 6) { const b = (h.match(/boundary="?([^";\r\n]+)"?/i) || [])[1]; if (b) body.split('--' + b).slice(1).forEach((p) => { if (!p.startsWith('--')) walk(p.replace(/^\r?\n/, ''), depth + 1); }); }
+    else if (ct.startsWith('text/')) parts.push({ ct, text: decode(body, enc, cs) });
+  };
+  walk(raw);
+  const html = parts.find((p) => p.ct === 'text/html'); const plain = parts.find((p) => p.ct === 'text/plain');
+  const text = html ? htmlToText(html.text) : plain ? plain.text : raw;
+  return { text, subject: decodeWords(hv(head, 'Subject')), from: decodeWords(hv(head, 'From')), date: (() => { const d = Date.parse(hv(head, 'Date')); return isNaN(d) ? '' : iso(new Date(d)); })() };
 }
 
 /* CSV → items, with forgiving column names */

@@ -196,7 +196,7 @@ const AI = {
   async init() {
     if (!IN_CLAUDE) return;
     this.s = await window.claude.use('sample').catch(() => null);
-    if (this.s) { this.on = true; const lim = await this.s.limits().catch(() => null); this.images = !!lim?.images; }
+    if (this.s) { this.on = true; const lim = await this.s.limits().catch(() => null); this.images = !!lim?.images; this.imgMax = lim?.images?.maxCount || 4; }
   },
   async json(prompt, tier = 'default', images) {
     if (!this.on) throw { code: 'unavailable' };
@@ -221,10 +221,16 @@ const AI = {
 Reply with only JSON: {"name":"short descriptive name, e.g. Camel cable-knit sweater","cat":"category key","sub":"subtype from that category","colors":["1-2 colour keys, main first"],"pattern":"pattern","material":"material or empty","warmth":1-5,"formality":1-5,"seasons":["spring","summer","fall","winter" subset, empty if year-round]}
 Warmth 1 = breezy summer piece, 5 = winter coat. Formality 1 = lounge, 2 = casual, 3 = smart casual, 4 = polished/business, 5 = formal.`, 'quick', [blob]);
   },
+  orderRules() {
+    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and skip totals, tax, shipping and fees. Use the price actually paid for one unit. ${this.vocab()}
+Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD order date or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.`;
+  },
   async parseOrder(text, hint = '') {
-    return this.json(`Extract the clothing, shoes, bags and accessories purchased in this order text. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and skip totals, tax, shipping and fees. ${this.vocab()}
-Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.
+    return this.json(`${this.orderRules()}
 ${hint ? 'Context: ' + hint + '\n' : ''}ORDER TEXT:\n${text.slice(0, 14000)}`, 'default');
+  },
+  async parseOrderImages(blobs, hint = '') {
+    return this.json(`The attached image${blobs.length > 1 ? 's are pages of' : ' is'} an invoice, receipt, packing slip or order confirmation. ${this.orderRules()}${hint ? '\nContext: ' + hint : ''}`, 'default', blobs.slice(0, this.imgMax || 4));
   },
   async stylist(question, date) {
     const ctx = dayContext(date);

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(dir, 'src', f), 'utf8');
-const order = ['data.js', 'util.js', 'store.js', 'icons.js', 'engine.js', 'importers.js', 'platform.js', 'ui-core.js', 'ui-views.js', 'ui-sheets.js', 'interview.js', 'app.js'];
+const order = ['data.js', 'util.js', 'store.js', 'icons.js', 'engine.js', 'importers.js', 'platform.js', 'ui-core.js', 'ui-views.js', 'ui-sheets.js', 'invoices.js', 'interview.js', 'app.js'];
 const js = `(() => {\n'use strict';\n${order.map((f) => `/* ===== ${f} ===== */\n${src(f)}`).join('\n')}\n})();`;
 const css = src('styles.css');
 const fonts = 'https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
