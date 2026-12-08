@@ -1891,7 +1891,7 @@ function mcpErrorCopy(e, server) {
     case 'needs_reauth': return `Reconnect ${server} in claude.ai Settings → Connectors, then try again.`;
     case 'server_not_connected': return `Add the ${server} connector in claude.ai Settings → Connectors to use this.`;
     case 'selection_required': return server === 'Gmail' && S.profile.gmailAccount ? `Claude needs to know which Gmail account Valet should use. Choose ${S.profile.gmailAccount} when it asks, then try again.` : `Choose which ${server} account to use when Claude asks, then try again.`;
-    case 'not_in_manifest': case 'approval_required': return `${server} access is off for Valet. Allow it from this page’s permissions to use it.`;
+    case 'not_in_manifest': case 'approval_required': case 'consent_required': return `${server} access is turned off for Valet, so nothing was read.`;
     case 'blocked_by_policy': return `Your organization doesn’t allow ${server} here.`;
     case 'server_unavailable': case 'rate_limited': return `${server} isn’t answering right now. Try again in a minute.`;
     case 'tool_error': return `${server} reported a problem: ${String(e.message || '').slice(0, 120)}`;
@@ -2486,7 +2486,8 @@ function viewProfile() {
     <h3 class="section-title">Stores & imports</h3>
     <p class="small muted">Stitch Fix, Nordstrom, Gap and Old Navy don’t let other apps read your purchase history, so Valet brings purchases in from your invoices, order emails and order pages.</p>
     <div class="actions"><button class="btn primary" data-act="invoices">${icon('upload')}Upload invoices</button><button class="btn" data-act="retailers">${icon('tag')}Store import guide</button>${IN_CLAUDE ? `<button class="btn" data-act="gmail">${icon('mail')}Find orders in Gmail</button>` : ''}<button class="btn" data-act="paste-order">${icon('file')}Paste an order</button><button class="btn" data-act="csv">${icon('upload')}Spreadsheet</button></div>
-    ${IN_CLAUDE ? `<label class="field"><span>Read order emails only from this Gmail account</span><input class="input" id="pf-gmail" type="email" inputmode="email" autocomplete="email" value="${esc(p.gmailAccount || '')}" placeholder="you@gmail.com"></label>
+    ${IN_CLAUDE ? `<div class="li">${icon('mail')}<div class="grow"><strong>Gmail access</strong><div class="small muted" id="pf-gmail-state">Checking…</div></div><button class="btn sm" data-act="perm-manage">Manage</button></div>
+    <label class="field"><span>Read order emails only from this Gmail account</span><input class="input" id="pf-gmail" type="email" inputmode="email" autocomplete="email" value="${esc(p.gmailAccount || '')}" placeholder="you@gmail.com"></label>
     <p class="xs muted">Before reading any email, Valet checks that Claude’s Gmail connection is this account, and stops if it isn’t. Leave it blank to use whichever account Claude has.</p>` : ''}
   </div>
   <div class="card stack">
@@ -2727,7 +2728,10 @@ async function openGmail(q, name) {
         foot: `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` });
       return;
     }
-    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return;
+    const fixable = ['not_in_manifest', 'approval_required', 'selection_required', 'needs_reauth', 'server_not_connected', 'consent_required'].includes(e?.code);
+    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>
+      ${fixable ? `<p class="small muted">Open this page’s permissions, allow Gmail${S.profile.gmailAccount ? ` and choose ${esc(S.profile.gmailAccount)}` : ''}, then search again.</p>` : ''}`,
+      foot: fixable ? `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` : '' }); return;
   }
   const acct = S.profile.gmailAccount ? `<div class="note">${icon('mail')}<span>Reading only <strong>${esc(S.profile.gmailAccount)}</strong>.</span></div>` : '';
   const done = new Set(S.profile.importedThreads || []);
@@ -3274,7 +3278,7 @@ Object.assign(ACT, {
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
   invoices: () => { closeAllSheets(); openInvoices(); },
-  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); } catch { toast('Open this page’s Permissions menu in Claude and choose the Gmail account there.'); } },
+  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); if (UI.route === 'profile') renderMainOnly(); } catch { toast('Open the Permissions option in this page’s menu in Claude, then allow Gmail there.'); } },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },
@@ -3414,6 +3418,13 @@ function afterRender() {
   $('#pf-wl').onchange = (e) => { const kl = Object.assign({}, S.profile.kindLevels); kl[S.profile.workKind || 'work'] = +e.target.value; P({ kindLevels: kl }); };
   $('#pf-ics').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = Cal.importICS(await f.text()); const wk = weekKeyOf(today()); if (S.plans.get(wk)?.generated) planWeek(wk); toast(`Imported ${plural(n, 'event')} from the next three months.`); scheduleRender(); };
   $('#pf-restore').onchange = (e) => { const f = e.target.files[0]; if (f) importJSON(f); };
+  const gs = $('#pf-gmail-state');
+  if (gs) (async () => {
+    const perms = await window.claude?.use?.('permissions').catch(() => null);
+    const st = perms ? await perms.state('mcp:Gmail').catch(() => 'unavailable') : 'unavailable';
+    const acct = S.profile.gmailAccount;
+    gs.textContent = { granted: `Allowed${acct ? `. Valet checks it’s ${acct} before reading.` : '.'}`, prompt: `Claude asks the first time you search${acct ? `. Choose ${acct}.` : '.'}`, denied: `Turned off for Valet. Tap Manage to allow it${acct ? ` and choose ${acct}` : ''}.` }[st] || 'Not available in this view.';
+  })();
   const gm = $('#pf-gmail'); if (gm) gm.onchange = (e) => { const v = e.target.value.trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('That doesn’t look like an email address.'); return; } P({ gmailAccount: v }); toast(v ? `Gmail import is limited to ${v}.` : 'Gmail import uses whichever account Claude has.'); };
 }
 

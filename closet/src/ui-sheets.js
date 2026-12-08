@@ -222,7 +222,10 @@ async function openGmail(q, name) {
         foot: `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` });
       return;
     }
-    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>` }); return;
+    const fixable = ['not_in_manifest', 'approval_required', 'selection_required', 'needs_reauth', 'server_not_connected', 'consent_required'].includes(e?.code);
+    setSheet(el, { body: `<div class="note warn">${icon('info')}<span>${esc(e?.code === 'unavailable' ? 'Gmail search works when Valet is open inside Claude.' : mcpErrorCopy(e, 'Gmail'))}</span></div>
+      ${fixable ? `<p class="small muted">Open this page’s permissions, allow Gmail${S.profile.gmailAccount ? ` and choose ${esc(S.profile.gmailAccount)}` : ''}, then search again.</p>` : ''}`,
+      foot: fixable ? `<button class="btn" data-act="gmail" data-q="${esc(q || '')}" data-name="${esc(name || '')}">${icon('refresh')}Search again</button><button class="btn primary" data-act="perm-manage">Open permissions</button>` : '' }); return;
   }
   const acct = S.profile.gmailAccount ? `<div class="note">${icon('mail')}<span>Reading only <strong>${esc(S.profile.gmailAccount)}</strong>.</span></div>` : '';
   const done = new Set(S.profile.importedThreads || []);

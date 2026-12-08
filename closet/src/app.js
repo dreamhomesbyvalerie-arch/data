@@ -6,7 +6,7 @@ Object.assign(ACT, {
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
   invoices: () => { closeAllSheets(); openInvoices(); },
-  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); } catch { toast('Open this page’s Permissions menu in Claude and choose the Gmail account there.'); } },
+  'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); if (UI.route === 'profile') renderMainOnly(); } catch { toast('Open the Permissions option in this page’s menu in Claude, then allow Gmail there.'); } },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },
   csv: () => { closeAllSheets(); openCSV(); },
@@ -146,6 +146,13 @@ function afterRender() {
   $('#pf-wl').onchange = (e) => { const kl = Object.assign({}, S.profile.kindLevels); kl[S.profile.workKind || 'work'] = +e.target.value; P({ kindLevels: kl }); };
   $('#pf-ics').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const n = Cal.importICS(await f.text()); const wk = weekKeyOf(today()); if (S.plans.get(wk)?.generated) planWeek(wk); toast(`Imported ${plural(n, 'event')} from the next three months.`); scheduleRender(); };
   $('#pf-restore').onchange = (e) => { const f = e.target.files[0]; if (f) importJSON(f); };
+  const gs = $('#pf-gmail-state');
+  if (gs) (async () => {
+    const perms = await window.claude?.use?.('permissions').catch(() => null);
+    const st = perms ? await perms.state('mcp:Gmail').catch(() => 'unavailable') : 'unavailable';
+    const acct = S.profile.gmailAccount;
+    gs.textContent = { granted: `Allowed${acct ? `. Valet checks it’s ${acct} before reading.` : '.'}`, prompt: `Claude asks the first time you search${acct ? `. Choose ${acct}.` : '.'}`, denied: `Turned off for Valet. Tap Manage to allow it${acct ? ` and choose ${acct}` : ''}.` }[st] || 'Not available in this view.';
+  })();
   const gm = $('#pf-gmail'); if (gm) gm.onchange = (e) => { const v = e.target.value.trim(); if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('That doesn’t look like an email address.'); return; } P({ gmailAccount: v }); toast(v ? `Gmail import is limited to ${v}.` : 'Gmail import uses whichever account Claude has.'); };
 }
 

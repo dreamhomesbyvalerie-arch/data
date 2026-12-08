@@ -157,7 +157,7 @@ function mcpErrorCopy(e, server) {
     case 'needs_reauth': return `Reconnect ${server} in claude.ai Settings → Connectors, then try again.`;
     case 'server_not_connected': return `Add the ${server} connector in claude.ai Settings → Connectors to use this.`;
     case 'selection_required': return server === 'Gmail' && S.profile.gmailAccount ? `Claude needs to know which Gmail account Valet should use. Choose ${S.profile.gmailAccount} when it asks, then try again.` : `Choose which ${server} account to use when Claude asks, then try again.`;
-    case 'not_in_manifest': case 'approval_required': return `${server} access is off for Valet. Allow it from this page’s permissions to use it.`;
+    case 'not_in_manifest': case 'approval_required': case 'consent_required': return `${server} access is turned off for Valet, so nothing was read.`;
     case 'blocked_by_policy': return `Your organization doesn’t allow ${server} here.`;
     case 'server_unavailable': case 'rate_limited': return `${server} isn’t answering right now. Try again in a minute.`;
     case 'tool_error': return `${server} reported a problem: ${String(e.message || '').slice(0, 120)}`;
