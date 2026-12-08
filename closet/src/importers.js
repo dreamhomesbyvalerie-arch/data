@@ -84,7 +84,7 @@ function detectDate(text) {
    Works line by line: every product price anchors an item; the name is the nearest
    meaningful line above it, with Color / Size lines picked up in between. */
 const SKIP_LINE = /^(sub ?total|total|tax|estimated|shipping|delivery|discount|savings|promo|you saved|order (total|summary|number|#|date)|item ?#|style ?#|sku|qty|quantity|price|payment|visa|mastercard|amex|discover|card ending|gift card|rewards|points|balance|ship(ping)? to|bill(ing)? to|sold to|return|track|view|questions|need help|thank you|hi |hello|dear|free shipping|merchandise|original price|now\b|was\b|sale price|final sale|in stock|arrives|est\.? delivery|styling fee|credit|applied|returned|send back|checkout|amount|invoice|page \d|cash|change due|tender|auth)/i;
-const MONEY_WORDS = /\b(sub ?total|total|tax|shipping|handling|discount|savings|you saved|fee|credit|refund|balance|paid|amount due|gift card|promo|coupon|reward|tender|change due|cash|visa|mastercard|amex)\b/i;
+const MONEY_WORDS = /\b(sub ?total|total|tax|shipping|handling|discount|savings|you saved|fee|credit|refund|balance|paid|amount due|gift card|promo|coupon|reward|tender|change due|cash|visa|mastercard|amex|american express|discover|paypal|apple pay|afterpay|klarna|payment|card ending|credit card|debit)\b/i;
 const COLOR_ATTR = /colou?r\s*[:\-]\s*([A-Za-z][\w /&'-]{1,24}?)(?=\s{2,}|\s+size\b|\s+qty\b|\s*\$|$)/i;
 const SIZE_ATTR = /\bsize\s*[:\-]?\s*([A-Z0-9][\w./-]{0,7})(?=\s|$)/i;
 const PRICE_DOLLAR =/(?:\$|USD\s?)\s?(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)/g;
@@ -122,6 +122,8 @@ function parseOrderText(text, defaults = {}) {
         if (name) break; // attributes above the name belong to the previous piece
         const cm = P.match(COLOR_ATTR); if (cm && !color) color = cm[1]; const sm = P.match(SIZE_ATTR); if (sm && !size) size = sm[1]; continue;
       }
+      // a money or payment label right above the amount ("Order subtotal" / "$58.97") makes this price a total
+      if (!name && (MONEY_WORDS.test(P) || /^order (sub ?total|total)/i.test(P))) { name = ''; lastPriceIdx = i; break; }
       if (/^(qty|quantity|item|style|sku|#|\d+$|ea|each|price|sale|final|was|now|in stock|ships|arrives)/i.test(P) || SKIP_LINE.test(P)) continue;
       if (/\$\d|\d\.\d{2}\b/.test(P)) continue;
       const pc = cleanCell(P);
@@ -148,19 +150,7 @@ const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' '
 function findDupe(c) { const n = normName(c.name); return n ? itemsArr().find((i) => normName(i.name) === n && (!c.price || !i.price || Math.abs(i.price - c.price) < 0.01)) : null; }
 
 /* saved emails and web pages → plain text that keeps table rows on one line */
-function htmlToText(html) {
-  const doc = new DOMParser().parseFromString(html, 'text/html'); doc.querySelectorAll('script,style,head,noscript,template').forEach((n) => n.remove());
-  const BLOCK = /^(P|DIV|TR|LI|H[1-6]|TABLE|SECTION|ARTICLE|HEADER|FOOTER|UL|OL|DL|DT|DD|TBODY|THEAD|TFOOT|BLOCKQUOTE|CENTER|ADDRESS)$/;
-  let out = '';
-  const walk = (n) => {
-    if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; } if (n.nodeType !== 1) return;
-    const t = n.tagName; if (t === 'BR') { out += '\n'; return; }
-    for (const c of n.childNodes) walk(c);
-    if (t === 'TD' || t === 'TH') out += '   '; else if (BLOCK.test(t)) out += '\n';
-  };
-  walk(doc.body || doc.documentElement);
-  return out.split('\n').map((l) => l.replace(/ {3,}/g, '   ').trim()).filter(Boolean).join('\n');
-}
+function htmlToText(html) { return htmlToMarked(html).text.replace(IMG_MARK, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n'); }
 function emlToText(raw) {
   const split = (block) => { const k = block.search(/\r?\n\r?\n/); return k < 0 ? [block, ''] : [block.slice(0, k).replace(/\r?\n[ \t]+/g, ' '), block.slice(k).replace(/^\r?\n\r?\n/, '')]; };
   const [head] = split(raw); const hv = (h, k) => (h.match(new RegExp(`^${k}:\\s*(.*)$`, 'mi')) || [])[1] || '';
@@ -177,7 +167,7 @@ function emlToText(raw) {
   walk(raw);
   const html = parts.find((p) => p.ct === 'text/html'); const plain = parts.find((p) => p.ct === 'text/plain');
   const text = html ? htmlToText(html.text) : plain ? plain.text : raw;
-  return { text, subject: decodeWords(hv(head, 'Subject')), from: decodeWords(hv(head, 'From')), date: (() => { const d = Date.parse(hv(head, 'Date')); return isNaN(d) ? '' : iso(new Date(d)); })() };
+  return { text, html: html ? html.text : '', subject: decodeWords(hv(head, 'Subject')), from: decodeWords(hv(head, 'From')), date: (() => { const d = Date.parse(hv(head, 'Date')); return isNaN(d) ? '' : iso(new Date(d)); })() };
 }
 
 /* CSV → items, with forgiving column names */

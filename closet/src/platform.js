@@ -204,24 +204,26 @@ const Mail = {
       if (id.other) throw { code: 'wrong_account', connected: id.other, wanted };
       if (id === 'unknown') only = ` (deliveredto:${wanted} OR to:${wanted})`;
     }
-    const from = retailerQ || GMAIL_STORES;
-    const q = `from:(${from}) (subject:(receipt OR order OR confirmation OR confirmed OR purchase OR checkout OR invoice) OR category:purchases) newer_than:3y${only}`;
+    // every store: receipts and order confirmations from anyone, then sorted by how likely they hold clothing
+    const q = `${retailerQ ? `from:(${retailerQ}) ` : ''}(category:purchases OR subject:(receipt OR order OR confirmation OR confirmed OR purchase OR checkout OR invoice)) newer_than:3y -in:sent${only}`;
     const out = []; let token;
-    for (let page = 0; page < 3; page++) {
+    for (let page = 0; page < 4; page++) {
       const input = { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }; if (token) input.pageToken = token;
       const r = await mcp.callTool(GMAIL_SERVER, 'search_threads', input, { cache: false });
       const p = r.payload || {};
-      (p.threads || []).forEach((t) => { const m = (t.messages || [])[0] || {}; out.push({ kind: orderEmailKind(m.subject), id: t.id, subject: m.subject || '(no subject)', from: m.addressDisplayNames?.[0]?.displayName || m.sender || '', date: (m.date || '').slice(0, 10), snippet: m.snippet || '' }); });
-      token = p.nextPageToken; if (!token || out.length >= 120) break;
+      (p.threads || []).forEach((t) => { const m = (t.messages || [])[0] || {}; out.push({ kind: orderEmailKind(m.subject), store: storeKind(m.sender), hint: APPAREL_WORDS.test(`${m.subject || ''} ${m.snippet || ''}`), id: t.id, subject: m.subject || '(no subject)', from: m.addressDisplayNames?.[0]?.displayName || m.sender || '', date: (m.date || '').slice(0, 10), snippet: m.snippet || '' }); });
+      token = p.nextPageToken; if (!token || out.length >= 200) break;
     }
     return out;
   },
   async read(threadId) {
     const mcp = await window.claude.use('mcp');
-    const r = await mcp.callTool(GMAIL_SERVER, 'get_thread', { threadId, messageFormat: 'PLAIN_TEXT' }, { cache: false });
+    const r = await mcp.callTool(GMAIL_SERVER, 'get_thread', { threadId, messageFormat: 'FULL_CONTENT' }, { cache: false });
     const msgs = r.payload?.messages || [];
-    const m = msgs.find((x) => x.plaintextBody) || msgs[0] || {};
-    return { text: String(m.plaintextBody || m.snippet || '').slice(0, 14000), subject: m.subject || '', from: m.sender || '', date: (m.date || '').slice(0, 10) };
+    const m = msgs.find((x) => x.htmlBody) || msgs.find((x) => x.plaintextBody) || msgs[0] || {};
+    const meta = { subject: m.subject || '', from: m.sender || '', date: (m.date || '').slice(0, 10) };
+    if (m.htmlBody) { const mk = htmlToMarked(m.htmlBody); return Object.assign(meta, { text: mk.text.replace(IMG_MARK, ' ').slice(0, 14000), marked: mk.text, images: mk.images }); }
+    return Object.assign(meta, { text: String(m.plaintextBody || m.snippet || '').slice(0, 14000), marked: '', images: [] });
   },
 };
 
@@ -257,7 +259,7 @@ Reply with only JSON: {"name":"short descriptive name, e.g. Camel cable-knit swe
 Warmth 1 = breezy summer piece, 5 = winter coat. Formality 1 = lounge, 2 = casual, 3 = smart casual, 4 = polished/business, 5 = formal.`, 'quick', [blob]);
   },
   orderRules() {
-    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and if this is a shipping, delivery or preview notice listing items sent to try on (such as a Stitch Fix box) rather than a receipt for items paid for, reply []; and skip totals, tax, shipping and fees. Use the price actually paid for one unit. ${this.vocab()}
+    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and if this is a shipping, delivery or preview notice listing items sent to try on (such as a Stitch Fix box) rather than a receipt for items paid for, reply []; and skip totals, tax, shipping and fees. Use the price actually paid for one unit, and copy each product name exactly as the text writes it. ${this.vocab()}
 Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD order date or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.`;
   },
   async parseOrder(text, hint = '') {

@@ -6,6 +6,7 @@ Object.assign(ACT, {
   add: () => { closeAllSheets(); openAddSheet(); },
   'new-item': () => { closeAllSheets(); openItemSheet(null); },
   invoices: () => { closeAllSheets(); openInvoices(); },
+  'photo-confirm': () => { closeAllSheets(); openPhotoConfirm(); },
   'perm-manage': async () => { const p = await window.claude?.use?.('permissions').catch(() => null); try { if (!p) throw 0; await p.manage(); if (UI.route === 'profile') renderMainOnly(); } catch { toast('Open the Permissions option in this page’s menu in Claude, then allow Gmail there.'); } },
   'paste-order': (a) => { closeAllSheets(); openPasteOrder(dd(a).store || ''); },
   gmail: (a) => { closeAllSheets(); openGmail(dd(a).q, dd(a).name); },

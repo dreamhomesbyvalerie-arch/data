@@ -61,7 +61,7 @@ async function ocrImages(blobs, say) {
 /* One file → candidate items. Throws {code, message} with viewer-facing copy. */
 async function readInvoice(file, { useAI, say = () => {} }) {
   const nm = file.name || 'file'; const low = nm.toLowerCase(); const type = file.type || '';
-  let text = '', images = [], hint = `File named “${nm}”.`, emailDate = '';
+  let text = '', images = [], hint = `File named “${nm}”.`, emailDate = '', marked = '', pagePhotos = [];
   if (type === 'application/pdf' || low.endsWith('.pdf')) {
     say('Reading the PDF…');
     let r; try { r = await pdfExtract(file); } catch (e) { throw { code: e?.code === 'lib_unavailable' ? 'offline' : 'bad_pdf', message: e?.code === 'lib_unavailable' ? 'The PDF reader couldn’t load. Check your connection and try again.' : 'This PDF couldn’t be opened. It may be password-protected or damaged.' }; }
@@ -71,8 +71,8 @@ async function readInvoice(file, { useAI, say = () => {} }) {
     try { const img = await fileToImage(file); images = [await imageToBlob(img, 1800, 0.88)]; }
     catch { throw { code: 'bad_image', message: 'This image couldn’t be opened here. Save it as JPEG or PNG and try again.' }; }
   } else if (low.endsWith('.eml') || type === 'message/rfc822') {
-    const r = emlToText(await file.text()); text = r.text; emailDate = r.date; hint += ` Email from ${r.from}, subject “${r.subject}”, sent ${r.date}.`;
-  } else if (/\.html?$/.test(low) || type === 'text/html') text = htmlToText(await file.text());
+    const r = emlToText(await file.text()); text = r.text; emailDate = r.date; if (r.html) { const mk = htmlToMarked(r.html); marked = mk.text; images = []; pagePhotos = mk.images; } hint += ` Email from ${r.from}, subject “${r.subject}”, sent ${r.date}.`;
+  } else if (/\.html?$/.test(low) || type === 'text/html') { const mk = htmlToMarked(await file.text()); text = mk.text.replace(IMG_MARK, ' '); marked = mk.text; pagePhotos = mk.images; }
   else if (type.startsWith('text/') || low.endsWith('.txt') || !type) text = await file.text();
   else throw { code: 'unsupported', message: 'Valet reads PDF, image, .eml, .html and .txt files.' };
 
@@ -90,6 +90,7 @@ async function readInvoice(file, { useAI, say = () => {} }) {
     } else throw { code: 'needs_ai', message: 'Photos and scanned invoices are read by Claude, which is turned off for this page. Upload a PDF with selectable text, or turn Claude on from the page’s permissions.' };
   }
   const orderNo = detectOrderNo(text);
+  if (marked && pagePhotos.length) attachImages(items, marked, pagePhotos);
   items.forEach((x) => { if (orderNo && !x.orderNo) x.orderNo = orderNo; x._file = file; });
   return { items, how };
 }

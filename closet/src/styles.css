@@ -176,6 +176,10 @@ textarea.input { min-height: 120px; resize: vertical; line-height: 1.45; }
 .piece img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
 .piece .gsvg { width: 82%; height: 82%; }
 .piece.sm .gsvg { width: 74%; height: 74%; }
+.piece .storemark { position: absolute; bottom: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+.piece .storemark .ic { width: 12px; height: 12px; }
+.piece .fbsvg { display: contents; }
+.piece .fbsvg[hidden] { display: none; }
 .piece .lockmark { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
 .piece .lockmark .ic { width: 13px; height: 13px; }
 .piece .cap { position: absolute; left: 6px; right: 6px; bottom: 6px; font-size: 10.5px; font-weight: 650; color: #3a3c44; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(255, 255, 255, .86); border-radius: 6px; padding: 2px 6px; }

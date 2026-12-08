@@ -46,8 +46,11 @@ function pieceHTML(it, o = {}) {
   if (!it) return '';
   const src = Store.photoSrc(it.photo);
   const pk = it.photo?.k && !src ? ` data-pk="${it.photo.k}"` : '';
-  const art = src || pk ? `<img src="${esc(src || '')}" alt=""${pk} ${src ? '' : 'hidden'} loading="lazy">${src ? '' : garmentSVG(it)}` : garmentSVG(it);
-  const inner = `${art}${o.lock ? `<span class="lockmark" title="Locked">${icon('lock')}</span>` : ''}${o.cap ? `<span class="cap">${esc(it.name)}</span>` : ''}`;
+  const remote = it.photo?.r && src;
+  const art = remote ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fb="${esc(it.photo.r2 || '')}"><span class="fbsvg" hidden>${garmentSVG(it)}</span>`
+    : src || pk ? `<img src="${esc(src || '')}" alt=""${pk} ${src ? '' : 'hidden'} loading="lazy">${src ? '' : garmentSVG(it)}` : garmentSVG(it);
+  const waiting = !it.photo && (it.retailerImg || it.photoCandidate) ? `<span class="storemark" title="${it.photoCandidate ? 'Store photo found online: confirm it' : 'Store photo saved: ask Claude to sync it'}">${icon('camera')}</span>` : '';
+  const inner = `${art}${waiting}${o.lock ? `<span class="lockmark" title="Locked">${icon('lock')}</span>` : ''}${o.cap ? `<span class="cap">${esc(it.name)}</span>` : ''}`;
   const cls = `piece ${o.cls || ''}`;
   if (o.act) return `<button type="button" class="${cls}" data-act="${o.act}" data-id="${it.id}"${o.role ? ` data-role="${o.role}"` : ''}${o.date ? ` data-date="${o.date}"` : ''} aria-label="${esc(it.name)}">${inner}</button>`;
   return `<div class="${cls}" title="${esc(it.name)}">${inner}</div>`;
@@ -122,6 +125,12 @@ function chipToggleGroup(root, sel, multi = true, onChange) {
 }
 const pressedVals = (g, attr = 'v') => $$('[aria-pressed="true"]', g).map((b) => b.dataset[attr]);
 
+/* a store photo that won't load falls back to the smaller original, then to the drawing */
+document.addEventListener('error', (e) => {
+  const im = e.target; if (!im || im.tagName !== 'IMG' || !im.closest?.('.piece')) return;
+  if (im.dataset.fb) { const fb = im.dataset.fb; im.dataset.fb = ''; im.src = fb; return; }
+  if (im.nextElementSibling?.classList.contains('fbsvg')) { im.hidden = true; im.nextElementSibling.hidden = false; }
+}, true);
 /* hover tooltips for charts */
 document.addEventListener('pointerover', (e) => {
   const t = e.target.closest?.('[data-tip]'); $('.tip')?.remove(); if (!t) return;

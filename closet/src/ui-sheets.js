@@ -22,6 +22,8 @@ function openItemSheet(id, preset = {}) {
         <div class="toggle" style="padding:4px 0;border:0"><span class="label">Favorite</span><input type="checkbox" class="switch" id="ie-fav" ${it.fav ? 'checked' : ''}></div>
       </div></div>
     ${existing ? `<div class="row wrap"><span class="tagline"><span>${plural(n, 'wear')}</span><span>${c != null ? money(c, c < 10 ? 2 : 0) + '/wear' : 'no price'}</span><span>last ${relDays(lastWorn(it))}</span></span></div>` : ''}
+    ${!it.photo && it.photoCandidate ? `<div class="note accent">${icon('camera')}<div class="grow"><strong>Claude found a store photo online.</strong> <button class="btn sm" data-act="photo-confirm">Check it</button></div></div>`
+      : !it.photo && it.retailerImg ? `<div class="note">${icon('camera')}<span class="grow">The store’s photo for this piece is saved. ${Store.mode === 'cloud' ? 'Claude copies it into Valet when you ask it to “sync my store photos”. ' : ''}<a href="${esc(it.retailerImg)}" target="_blank" rel="noopener">Open the store photo</a></span></div>` : ''}
     <div class="field"><span>Colors <span class="muted">(main first, up to two)</span></span>${swatchesHTML('ie-colors', it.colors, { max: 2 })}</div>
     <div class="grid2"><label class="field"><span>Pattern</span>${selectHTML('ie-pattern', PATTERNS, it.pattern)}</label><label class="field"><span>Material</span>${selectHTML('ie-mat', [['', '—'], ...MATERIALS], it.material)}</label></div>
     <div class="grid2"><label class="field"><span>Warmth: <b id="ie-wl">${WARMTH_LEVELS[Math.round(it.warmth)]}</b></span><input type="range" class="range" min="1" max="5" step="1" id="ie-warm" value="${it.warmth}"></label>
@@ -141,7 +143,7 @@ function reviewSheet(cands, { title = 'Review', source = 'import', onCancel, not
     <div class="rv-f"><input class="input full" data-f="name" value="${esc(c.name)}" placeholder="Name">${subSelectHTML('', c.cat, c.sub).replace('<select class="input" id="">', '<select class="input" data-f="sub">')}
       ${selectHTML('', Object.entries(COLORS).map(([k2, v]) => [k2, v.label]), c.colors[0]).replace('<select class="input" id="">', '<select class="input" data-f="color">')}
       <input class="input num" data-f="price" value="${c.price ?? ''}" placeholder="$" inputmode="decimal">
-      ${c.store || c.purchased || c.brand || c.size || c._dupe || c.unsure ? `<span class="xs muted full">${c._dupe ? '<b style="color:var(--warn)">Already in your closet</b> · ' : c.unsure ? '<b style="color:var(--warn)">Not sure this is clothing</b> · ' : ''}${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4), c.orderNo && 'Order ' + c.orderNo].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
+      ${c.store || c.purchased || c.brand || c.size || c._dupe || c.unsure || c.retailerImg ? `<span class="xs muted full">${c._dupe ? '<b style="color:var(--warn)">Already in your closet</b> · ' : c.unsure ? '<b style="color:var(--warn)">Not sure this is clothing</b> · ' : ''}${c.retailerImg ? 'Store photo ✓ · ' : ''}${esc([c.brand, c.store, c.size && 'Size ' + c.size, c.purchased && fmtShort(c.purchased) + ' ' + c.purchased.slice(0, 4), c.orderNo && 'Order ' + c.orderNo].filter(Boolean).join(' · '))}${c.colorGuessed ? ' · color is a guess' : ''}</span>` : ''}</div></div>`).join('');
   let done = false;
   openSheet({ title, wide: true, body: `${note ? `<div class="note">${icon('info')}<span>${esc(note)}</span></div>` : ''}<p class="small muted">${plural(cands.length, 'piece')} found. Fix anything that looks off, untick what you don’t want, then add.</p><div class="review">${rows()}</div>`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="rv-add">Add to closet</button>`,
@@ -231,10 +233,12 @@ async function openGmail(q, name) {
   const done = new Set(S.profile.importedThreads || []);
   if (!threads.length) { setSheet(el, { body: `${acct}<div class="empty"><h3>No order emails found</h3><p>Nothing matched in ${S.profile.gmailAccount ? esc(S.profile.gmailAccount) : 'the Gmail account connected to Claude'}. If you shop with a different email address, connect that Gmail account in claude.ai Settings → Connectors, or paste orders instead.</p><button class="btn" data-act="paste-order">${icon('file')}Paste an order</button></div>` }); return; }
   const rank = { receipt: 0, maybe: 1, other: 2 }; threads.sort((a, b) => rank[a.kind || 'maybe'] - rank[b.kind || 'maybe'] || (b.date || '').localeCompare(a.date || ''));
-  const main = threads.filter((t) => t.kind !== 'other'), rest = threads.filter((t) => t.kind === 'other');
-  const row = (t) => `<label class="li" style="cursor:pointer"><input type="checkbox" class="check" data-t="${esc(t.id)}" ${done.has(t.id) || t.kind === 'other' ? '' : 'checked'}><div class="grow" style="min-width:0"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.subject)}</strong><span class="small muted">${esc(t.from)} · ${t.date ? fmtShort(t.date) + ' ' + t.date.slice(0, 4) : ''}</span></div>${done.has(t.id) ? '<span class="badge">Imported</span>' : t.kind === 'receipt' ? '<span class="badge good">Receipt</span>' : ''}</label>`;
-  setSheet(el, { body: `${acct}<p class="small muted">${plural(main.length, 'receipt or order email', 'receipts and order emails')} found${done.size ? '; ones already imported are unticked' : ''}. Receipts list what you kept and paid for.</p>
+  const main = threads.filter((t) => t.kind !== 'other' && (t.store === 'clothing' || (!t.store && t.hint))), rest = threads.filter((t) => t.kind === 'other');
+  const others = threads.filter((t) => t.kind !== 'other' && !main.includes(t)).sort((a, b) => (b.hint ? 1 : 0) - (a.hint ? 1 : 0));
+  const row = (t) => `<label class="li" style="cursor:pointer"><input type="checkbox" class="check" data-t="${esc(t.id)}" ${done.has(t.id) || t.kind === 'other' || !main.includes(t) ? '' : 'checked'}><div class="grow" style="min-width:0"><strong style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.subject)}</strong><span class="small muted">${esc(t.from)} · ${t.date ? fmtShort(t.date) + ' ' + t.date.slice(0, 4) : ''}</span></div>${done.has(t.id) ? '<span class="badge">Imported</span>' : t.hint && !main.includes(t) ? '<span class="badge accent">Mentions clothing</span>' : t.kind === 'receipt' ? '<span class="badge good">Receipt</span>' : ''}</label>`;
+  setSheet(el, { body: `${acct}<p class="small muted">${plural(main.length, 'order from a clothing store', 'orders from clothing stores')}${done.size ? '; ones already imported are unticked' : ''}. Receipts list what you kept and paid for, with each piece’s photo from the store.</p>
     <div class="list">${main.map(row).join('')}</div>
+    ${others.length ? `<details class="card flat" ${main.length ? '' : 'open'}><summary class="small" style="cursor:pointer"><strong>${plural(others.length, 'order')} from other stores</strong> <span class="muted">Amazon, Target and stores Valet doesn’t know. Tick any with clothing; Valet keeps only clothing, shoes and accessories.</span></summary><div class="list" style="margin-top:8px">${others.map(row).join('')}</div></details>` : ''}
     ${rest.length ? `<details class="card flat"><summary class="small" style="cursor:pointer"><strong>${plural(rest.length, 'other email')}</strong> <span class="muted">Shipping notices, previews and returns. These can list pieces you sent back, so they start unticked.</span></summary><div class="list" style="margin-top:8px">${rest.map(row).join('')}</div></details>` : ''}`,
     foot: `<button class="btn" data-close2>Cancel</button><button class="btn primary" id="gm-go">Read selected</button>` });
   el.querySelector('[data-close2]').onclick = el.close;
@@ -249,13 +253,15 @@ async function openGmail(q, name) {
         let items = [];
         if (AI.on) { try { items = normalizeAIItems(await AI.parseOrder(m.text, `Email from ${m.from}, subject “${m.subject}”, sent ${m.date}`), store, date); } catch { items = []; } }
         if (!items.length) items = parseOrderText(m.text, { store, date });
+        attachImages(items, m.marked, m.images);
         items.forEach((x) => { if (!all.some((y) => y.name === x.name && y.price === x.price && y.purchased === x.purchased)) all.push(x); });
       } catch { failed++; }
     }
     el.close();
     S.profile.importedThreads = [...new Set([...(S.profile.importedThreads || []), ...ids])].slice(-600); Store.saveProfile();
     if (!all.length) { toast(failed ? 'Couldn’t read those emails. Try pasting an order instead.' : 'No clothing items found in those emails.'); return; }
-    reviewSheet(all.map((x) => newItem(x)), { title: 'Items from your orders', source: 'gmail', note: failed ? `${plural(failed, 'email')} couldn’t be read.` : '' });
+    const withPhoto = all.filter((x) => x.retailerImg).length;
+    reviewSheet(all.map((x) => newItem(x)), { title: 'Items from your orders', source: 'gmail', note: [withPhoto ? `${withPhoto} of ${all.length} pieces have the store’s photo${Store.mode === 'cloud' ? '. Ask Claude to “sync my store photos” to show them here' : ''}.` : '', failed ? `${plural(failed, 'email')} couldn’t be read.` : ''].filter(Boolean).join(' ') });
   };
 }
 
