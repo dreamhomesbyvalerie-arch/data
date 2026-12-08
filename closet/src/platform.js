@@ -166,6 +166,14 @@ function mcpErrorCopy(e, server) {
 }
 
 /* ---------- Gmail order emails (inside Claude) ---------- */
+/* Receipts list what was paid for. Shipping notices, previews and box emails (a Stitch Fix "Your Fix is on its way")
+   list things that may go back, so they start unticked. */
+function orderEmailKind(subject) {
+  const s = String(subject || '');
+  if (/ship|deliver|arriv|on (its|it.s|the) way|out for|track|return|exchange|preview|check out of|scheduled|rate |survey|review|reminder|last chance|time is now|sale|% off|new arrivals/i.test(s)) return 'other';
+  if (/receipt|invoice|order (confirm|#|no\.?|number)|confirmed|thanks? (you )?for (your )?(order|purchase|shopping)|(got|received) your order|purchase|checkout (complete|confirm)/i.test(s)) return 'receipt';
+  return 'maybe';
+}
 /* Gmail addresses compare the way Gmail delivers them: case, dots and +tags don't matter */
 function normEmail(e) {
   const m = String(e || '').toLowerCase().match(/[^\s<>"',;]+@[^\s<>"',;]+/); if (!m) return '';
@@ -197,13 +205,13 @@ const Mail = {
       if (id === 'unknown') only = ` (deliveredto:${wanted} OR to:${wanted})`;
     }
     const from = retailerQ || GMAIL_STORES;
-    const q = `from:(${from}) (subject:(order OR confirmation OR receipt OR shipped OR purchase OR "your fix" OR checkout) OR category:purchases) newer_than:3y${only}`;
+    const q = `from:(${from}) (subject:(receipt OR order OR confirmation OR confirmed OR purchase OR checkout OR invoice) OR category:purchases) newer_than:3y${only}`;
     const out = []; let token;
     for (let page = 0; page < 3; page++) {
       const input = { query: q, pageSize: 50, view: 'THREAD_VIEW_SUMMARY' }; if (token) input.pageToken = token;
       const r = await mcp.callTool(GMAIL_SERVER, 'search_threads', input, { cache: false });
       const p = r.payload || {};
-      (p.threads || []).forEach((t) => { const m = (t.messages || [])[0] || {}; out.push({ id: t.id, subject: m.subject || '(no subject)', from: m.addressDisplayNames?.[0]?.displayName || m.sender || '', date: (m.date || '').slice(0, 10), snippet: m.snippet || '' }); });
+      (p.threads || []).forEach((t) => { const m = (t.messages || [])[0] || {}; out.push({ kind: orderEmailKind(m.subject), id: t.id, subject: m.subject || '(no subject)', from: m.addressDisplayNames?.[0]?.displayName || m.sender || '', date: (m.date || '').slice(0, 10), snippet: m.snippet || '' }); });
       token = p.nextPageToken; if (!token || out.length >= 120) break;
     }
     return out;
@@ -249,7 +257,7 @@ Reply with only JSON: {"name":"short descriptive name, e.g. Camel cable-knit swe
 Warmth 1 = breezy summer piece, 5 = winter coat. Formality 1 = lounge, 2 = casual, 3 = smart casual, 4 = polished/business, 5 = formal.`, 'quick', [blob]);
   },
   orderRules() {
-    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and skip totals, tax, shipping and fees. Use the price actually paid for one unit. ${this.vocab()}
+    return `Extract the clothing, shoes, bags and accessories that were bought. Skip anything that is not apparel (home goods, beauty, gift cards), skip returned or sent-back items, and if this is a shipping, delivery or preview notice listing items sent to try on (such as a Stitch Fix box) rather than a receipt for items paid for, reply []; and skip totals, tax, shipping and fees. Use the price actually paid for one unit. ${this.vocab()}
 Reply with only a JSON array: [{"name":"product name","brand":"brand or empty","store":"retailer","price":number or null,"purchased":"YYYY-MM-DD order date or empty","size":"size or empty","cat":"category key","sub":"subtype","colors":["colour keys"],"pattern":"pattern","material":"material or empty"}]. Reply [] if there are none.`;
   },
   async parseOrder(text, hint = '') {
